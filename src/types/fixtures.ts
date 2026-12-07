@@ -24,7 +24,10 @@ export interface FixtureFile {
 export type ImportWarningCode =
   | "EMPTY_FIXTURE"
   | "SENSITIVE_HEADERS"
-  | "SENSITIVE_URL_PARAMETERS";
+  | "SENSITIVE_URL_PARAMETERS"
+  | "BODY_OMITTED"
+  | "INVALID_BODY"
+  | "DUPLICATE_ENTRY_SKIPPED";
 
 export interface ImportWarning {
   code: ImportWarningCode;

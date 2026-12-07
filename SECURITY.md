@@ -23,5 +23,7 @@ Never submit real personal data, credentials, authorization headers, cookies, or
 - Cookie value handling preserves names and `Set-Cookie` attributes. Malformed cookie segments are redacted rather than exported verbatim, but cookie parsing is not a full RFC 6265 implementation.
 - Values embedded in free-text bodies are reported for review; the sanitizer does not rewrite unstructured text.
 - Sanitization does not encrypt or verify fixtures. Anyone with the fixture file and the ability to correlate values can inspect the synthetic output.
-- HAR import and proxy capture are not implemented yet. Their security requirements are documented in `docs/architecture.md`.
+- HAR import is offline and validates/normalizes entries, but malformed or sensitive captured content can still be present in source HAR files; review warnings and sanitize before sharing.
+- Proxy capture excludes common sensitive headers from persisted exchanges by default, but it does not prove a capture is safe. Review and sanitize before sharing.
+- Proxy capture is local-loopback by default and requires an explicit target. Do not expose it to untrusted networks.
 - The npm package is `private` and must not be published until the name and release configuration are reviewed.

@@ -1,6 +1,6 @@
 # ReproKit
 
-> **Status: Milestone 2 (sanitization pipeline).** The package name is not finalized; do not assume `reprokit` is available on npm. The package remains `private` to prevent accidental publication until a distinct name and release configuration are chosen.
+> **Status: Milestone 3 (capture).** The package name is not finalized; do not assume `reprokit` is available on npm. The package remains `private` to prevent accidental publication until a distinct name and release configuration are chosen.
 
 **Capture once. Sanitize safely. Reproduce anywhere.**
 
@@ -19,8 +19,10 @@ ReproKit is an open-source API fixture toolkit. Offline imports and live capture
 - Deterministic pseudonyms shared across related exchanges in one sanitization run.
 - Structured manual-review reporting with path-aware `reviewItems`.
 - Explicit field, header, query, and cookie rules with `email`, `phone`, `remove`, `redact`, or `token` actions.
+- HAR 1.2 import with base64 body decoding, body-size limits, and path-aware malformed-entry reporting.
+- Local forwarding proxy capture with explicit target, loopback-only bind, sensitive-header exclusion, and body-size limits.
 
-HAR import, live proxy capture, comparison, adapters, and the full CLI command set are subsequent milestones. See [docs/roadmap.md](./docs/roadmap.md).
+Comparison, adapters, and the full CLI command set are subsequent milestones. See [docs/roadmap.md](./docs/roadmap.md).
 
 ## Requirements
 
@@ -37,6 +39,26 @@ yarn build
 ```
 
 `yarn typecheck` type-checks both `src` and `tests` through `tsconfig.test.json`.
+
+## HAR import and proxy capture
+
+```ts
+import { importHarFile, startProxyCapture } from "reprokit";
+
+const har = await importHarFile("./recording.har");
+
+const proxy = await startProxyCapture({
+  target: "https://api.example.test",
+  host: "127.0.0.1",
+  port: 8787
+});
+
+// Point your client at proxy.url, then stop and inspect captured exchanges.
+const exchanges = proxy.exchanges();
+await proxy.stop();
+```
+
+The proxy requires an explicit target, binds to loopback by default, excludes sensitive headers from persisted captures, and omits bodies above the configured size limit instead of silently truncating them.
 
 ## Programmatic API
 

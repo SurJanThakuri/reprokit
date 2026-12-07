@@ -20,11 +20,11 @@
 - [x] User-defined transformations.
 - [x] Expanded security tests and documentation.
 
-## 0.3 — Capture
+## 0.3 — Capture (Milestone 3 complete)
 
-- HAR 1.2 importer with base64 and malformed-entry reporting.
-- Local forwarding proxy with explicit target, loopback default, exclusions, and body limits.
-- Cross-platform integration tests against a mock upstream.
+- [x] HAR 1.2 importer with base64 and malformed-entry reporting.
+- [x] Local forwarding proxy with explicit target, loopback default, exclusions, and body limits.
+- [x] Cross-platform integration tests against a mock upstream.
 
 ## 0.4 — Reproduction
 

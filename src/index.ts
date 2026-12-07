@@ -42,6 +42,16 @@ export {
   importJsonValue,
   type JsonImportOptions
 } from "./capture/json/importer.js";
+export {
+  importHarFile,
+  importHarValue,
+  type HarImportOptions
+} from "./capture/har/importer.js";
+export {
+  startProxyCapture,
+  type ProxyCaptureOptions,
+  type ProxyCaptureSession
+} from "./capture/proxy/proxy.js";
 
 export {
   getHeader,

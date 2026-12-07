@@ -1,0 +1,467 @@
+import { createServer, request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { Buffer } from "node:buffer";
+import { URL } from "node:url";
+import { randomBytes } from "node:crypto";
+import { CaptureError, ConfigurationError, LimitExceededError, ValidationError } from "../../errors/index.js";
+import { normalizeHeaders } from "../normalizers/headers.js";
+import { collectImportWarnings } from "../warnings.js";
+import { parseExchange } from "../../schema/exchange.js";
+import { DEFAULT_LIMITS, DEFAULT_PROXY_HOST, DEFAULT_PROXY_PORT } from "../../config/config.js";
+import type { CapturedBody, CapturedExchange, ExchangeHeaders, JsonValue } from "../../types/exchange.js";
+import type { ImportWarning } from "../../types/fixtures.js";
+
+export interface ProxyCaptureOptions {
+  /** Explicit upstream base URL, e.g. https://api.example.test */
+  target: string;
+  /** Defaults to loopback for safety. */
+  host?: string;
+  /** Defaults to 8787. Use 0 for an ephemeral port. */
+  port?: number;
+  /** Maximum captured request/response body bytes. Larger bodies are omitted. */
+  maxBodyBytes?: number;
+  /** Header names to exclude from persisted captures (case-insensitive). */
+  excludeHeaders?: readonly string[];
+}
+
+export interface ProxyCaptureSession {
+  readonly url: string;
+  readonly host: string;
+  readonly port: number;
+  readonly target: string;
+  exchanges(): CapturedExchange[];
+  warnings(): ImportWarning[];
+  stop(): Promise<void>;
+}
+
+const DEFAULT_EXCLUDED_HEADERS = [
+  "authorization",
+  "proxy-authorization",
+  "cookie",
+  "set-cookie",
+  "x-api-key",
+  "api-key"
+] as const;
+
+const HOP_BY_HOP_HEADERS = new Set([
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "host"
+]);
+
+function isLoopbackHost(host: string): boolean {
+  const normalized = host.toLowerCase();
+  return (
+    normalized === "127.0.0.1" ||
+    normalized === "localhost" ||
+    normalized === "::1" ||
+    normalized === "[::1]"
+  );
+}
+
+function normalizeExcludeHeaders(values: readonly string[] | undefined): Set<string> {
+  const out = new Set<string>(DEFAULT_EXCLUDED_HEADERS.map((v) => v.toLowerCase()));
+  for (const value of values ?? []) {
+    out.add(value.toLowerCase());
+  }
+  return out;
+}
+
+function headerRecordFromNode(
+  headers: IncomingHttpHeaders,
+  excluded: Set<string>
+): ExchangeHeaders {
+  const record: Record<string, string | string[]> = {};
+  for (const [name, value] of Object.entries(headers)) {
+    if (value === undefined) continue;
+    const lower = name.toLowerCase();
+    if (excluded.has(lower)) continue;
+    record[name] = Array.isArray(value) ? [...value] : value;
+  }
+  return normalizeHeaders(record);
+}
+
+function forwardHeaders(
+  headers: IncomingHttpHeaders,
+  target: URL
+): Record<string, string | string[] | undefined> {
+  const out: Record<string, string | string[] | undefined> = {};
+  for (const [name, value] of Object.entries(headers)) {
+    if (value === undefined) continue;
+    const lower = name.toLowerCase();
+    if (HOP_BY_HOP_HEADERS.has(lower)) continue;
+    out[name] = value;
+  }
+  out["host"] = target.host;
+  return out;
+}
+
+function isJsonMediaType(mediaType: string | undefined): boolean {
+  if (mediaType === undefined) return false;
+  const normalized = mediaType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  return normalized === "application/json" || normalized.endsWith("+json") || normalized === "text/json";
+}
+
+function isTextMediaType(mediaType: string | undefined): boolean {
+  if (mediaType === undefined) return false;
+  const normalized = mediaType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (normalized.startsWith("text/")) return true;
+  return (
+    normalized === "application/xml" ||
+    normalized.endsWith("+xml") ||
+    normalized === "application/javascript" ||
+    normalized === "application/x-www-form-urlencoded" ||
+    normalized === "application/graphql" ||
+    normalized === "image/svg+xml"
+  );
+}
+
+function makeBody(
+  buffer: Buffer,
+  contentType: string | undefined,
+  exceeded: boolean
+): CapturedBody | undefined {
+  if (exceeded) {
+    return contentType === undefined
+      ? { kind: "omitted", reason: "size-limit" }
+      : { kind: "omitted", reason: "size-limit", contentType };
+  }
+  if (buffer.length === 0) return undefined;
+
+  if (isJsonMediaType(contentType)) {
+    const text = buffer.toString("utf8");
+    try {
+      const value = JSON.parse(text) as JsonValue;
+      return contentType === undefined
+        ? { kind: "json", value }
+        : { kind: "json", value, contentType };
+    } catch {
+      return contentType === undefined
+        ? { kind: "text", text }
+        : { kind: "text", text, contentType };
+    }
+  }
+
+  if (isTextMediaType(contentType) || contentType === undefined) {
+    const text = buffer.toString("utf8");
+    const trimmed = text.trimStart();
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      try {
+        const value = JSON.parse(text) as JsonValue;
+        return contentType === undefined
+          ? { kind: "json", value }
+          : { kind: "json", value, contentType };
+      } catch {
+        // fall through to text
+      }
+    }
+    return contentType === undefined
+      ? { kind: "text", text }
+      : { kind: "text", text, contentType };
+  }
+
+  return {
+    kind: "binary",
+    base64: buffer.toString("base64"),
+    ...(contentType === undefined ? {} : { contentType })
+  };
+}
+
+function contentTypeFromHeaders(headers: ExchangeHeaders): string | undefined {
+  const value = headers["content-type"];
+  if (value === undefined) return undefined;
+  return Array.isArray(value) ? value[0] : value;
+}
+
+async function readBodyWithLimit(
+  stream: IncomingMessage,
+  maxBytes: number
+): Promise<{ buffer: Buffer; exceeded: boolean }> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  let exceeded = false;
+
+  for await (const chunk of stream as AsyncIterable<Buffer | string>) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (!exceeded) {
+      if (total > maxBytes) {
+        exceeded = true;
+        // Keep nothing beyond limit; we still drain the stream.
+        chunks.length = 0;
+      } else {
+        chunks.push(buf);
+      }
+    }
+  }
+
+  return { buffer: exceeded ? Buffer.alloc(0) : Buffer.concat(chunks), exceeded };
+}
+
+function createExchangeId(): string {
+  return `rk_${randomBytes(12).toString("hex")}`;
+}
+
+function assertSafeTarget(target: string): URL {
+  let url: URL;
+  try {
+    url = new URL(target);
+  } catch {
+    throw new ConfigurationError(`Invalid proxy target URL: ${target}`);
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new ConfigurationError("Proxy target must use http or https.");
+  }
+  if (url.username !== "" || url.password !== "") {
+    throw new ConfigurationError("Proxy target must not contain embedded credentials.");
+  }
+  return url;
+}
+
+function joinTargetUrl(target: URL, requestUrl: string | undefined): URL {
+  const raw = requestUrl ?? "/";
+  // requestUrl is path + query for origin-form requests.
+  const combined = new URL(raw, target);
+  // Prevent protocol/host switching.
+  combined.protocol = target.protocol;
+  combined.host = target.host;
+  combined.username = "";
+  combined.password = "";
+  return combined;
+}
+
+export async function startProxyCapture(
+  options: ProxyCaptureOptions
+): Promise<ProxyCaptureSession> {
+  const target = assertSafeTarget(options.target);
+  const host = options.host ?? DEFAULT_PROXY_HOST;
+  const port = options.port ?? DEFAULT_PROXY_PORT;
+  const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_LIMITS.maxBodyBytes;
+  const excluded = normalizeExcludeHeaders(options.excludeHeaders);
+
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new ConfigurationError("Proxy port must be an integer between 0 and 65535.");
+  }
+  if (!Number.isInteger(maxBodyBytes) || maxBodyBytes <= 0) {
+    throw new ValidationError("Invalid maxBodyBytes: expected a positive integer", [
+      { path: ["maxBodyBytes"], message: "Expected a positive integer", code: "custom" }
+    ]);
+  }
+  if (!isLoopbackHost(host)) {
+    // Not forbidden, but require explicit opt-in by host; warn through error? No.
+    // The requirement says "loopback by default" and "must not expose unauthenticated listener to public interface".
+    // We'll reject non-loopback hosts unless explicitly allowed in future config.
+    throw new ConfigurationError(
+      `Refusing to bind proxy to non-loopback host "${host}". Bind to 127.0.0.1, localhost, or ::1.`
+    );
+  }
+
+  const exchanges: CapturedExchange[] = [];
+  const warnings: ImportWarning[] = [];
+
+  const server = createServer(async (clientReq: IncomingMessage, clientRes: ServerResponse) => {
+    const started = Date.now();
+    const timestamp = new Date(started).toISOString();
+
+    try {
+      if (!clientReq.url) {
+        clientRes.statusCode = 400;
+        clientRes.end("Missing request URL");
+        return;
+      }
+      if (clientReq.method?.toUpperCase() === "CONNECT") {
+        clientRes.statusCode = 501;
+        clientRes.setHeader("content-type", "text/plain; charset=utf-8");
+        clientRes.end("CONNECT tunneling is not supported by ReproKit proxy capture.");
+        return;
+      }
+
+      const upstreamUrl = joinTargetUrl(target, clientReq.url);
+      const requestHeadersForCapture = headerRecordFromNode(clientReq.headers, excluded);
+      const requestContentType = contentTypeFromHeaders(requestHeadersForCapture);
+      const requestBodyRead = await readBodyWithLimit(clientReq, maxBodyBytes);
+
+      const forward = upstreamUrl.protocol === "https:" ? httpsRequest : httpRequest;
+      const upstreamReq = forward(upstreamUrl, {
+        method: clientReq.method,
+        headers: forwardHeaders(clientReq.headers, target)
+      });
+
+      const upstreamPromise = new Promise<IncomingMessage>((resolvePromise, rejectPromise) => {
+        upstreamReq.on("response", resolvePromise);
+        upstreamReq.on("error", rejectPromise);
+      });
+
+      if (requestBodyRead.exceeded) {
+        // We drained the full request but did not keep it. Forwarding the original
+        // bytes is not possible after draining; fail clearly rather than sending a truncated body.
+        upstreamReq.destroy();
+        clientRes.statusCode = 413;
+        clientRes.setHeader("content-type", "text/plain; charset=utf-8");
+        clientRes.end("Request body exceeded ReproKit capture limit and could not be forwarded safely.");
+        warnings.push({
+          code: "BODY_OMITTED",
+          message: `Proxy request to ${upstreamUrl.toString()} exceeded maxBodyBytes (${maxBodyBytes}) and was rejected to avoid forwarding a truncated body.`
+        });
+        return;
+      }
+
+      if (requestBodyRead.buffer.length > 0) {
+        upstreamReq.write(requestBodyRead.buffer);
+      }
+      upstreamReq.end();
+
+      let upstreamRes: IncomingMessage;
+      try {
+        upstreamRes = await upstreamPromise;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Upstream request failed";
+        clientRes.statusCode = 502;
+        clientRes.setHeader("content-type", "text/plain; charset=utf-8");
+        clientRes.end("Upstream request failed.");
+        warnings.push({
+          code: "INVALID_BODY",
+          message: `Proxy upstream request failed for ${upstreamUrl.toString()}: ${message}`
+        });
+        return;
+      }
+
+      const responseHeadersForCapture = headerRecordFromNode(upstreamRes.headers, excluded);
+
+      // Forward status/headers first.
+      clientRes.statusCode = upstreamRes.statusCode ?? 502;
+      if (upstreamRes.statusMessage) {
+        clientRes.statusMessage = upstreamRes.statusMessage;
+      }
+      for (const [name, value] of Object.entries(upstreamRes.headers)) {
+        if (value === undefined) continue;
+        const lower = name.toLowerCase();
+        if (lower === "connection" || lower === "transfer-encoding") continue;
+        clientRes.setHeader(name, value);
+      }
+
+      // Stream response to client while capturing up to limit.
+      const responseChunks: Buffer[] = [];
+      let responseTotal = 0;
+      let responseExceeded = false;
+      try {
+        for await (const chunk of upstreamRes as AsyncIterable<Buffer | string>) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          clientRes.write(buf);
+          responseTotal += buf.length;
+          if (!responseExceeded) {
+            if (responseTotal > maxBodyBytes) {
+              responseExceeded = true;
+              responseChunks.length = 0;
+            } else {
+              responseChunks.push(buf);
+            }
+          }
+        }
+        clientRes.end();
+      } catch {
+        // Client/upstream stream failed after headers were sent. End response and still record what we saw.
+        try { clientRes.destroy(); } catch { /* ignore */ }
+      }
+
+      const responseBuffer = responseExceeded ? Buffer.alloc(0) : Buffer.concat(responseChunks);
+      const responseContentType = contentTypeFromHeaders(responseHeadersForCapture);
+
+      const requestBody = makeBody(requestBodyRead.buffer, requestContentType, false);
+      const responseBody = makeBody(responseBuffer, responseContentType, responseExceeded);
+      if (responseExceeded) {
+        warnings.push({
+          code: "BODY_OMITTED",
+          message:
+            `Proxy response body for ${upstreamUrl.toString()} exceeded maxBodyBytes (${maxBodyBytes}) and was omitted from the captured exchange. The response was still forwarded to the client.`,
+          exchangeId: undefined
+        });
+      }
+
+      const exchange: CapturedExchange = {
+        id: createExchangeId(),
+        timestamp,
+        source: "proxy",
+        request: {
+          method: (clientReq.method ?? "GET").toUpperCase(),
+          url: upstreamUrl.toString(),
+          headers: requestHeadersForCapture,
+          ...(requestBody === undefined ? {} : { body: requestBody })
+        },
+        response: {
+          status: upstreamRes.statusCode ?? 0,
+          headers: responseHeadersForCapture,
+          ...(upstreamRes.statusMessage ? { statusText: upstreamRes.statusMessage } : {}),
+          ...(responseBody === undefined ? {} : { body: responseBody }),
+          durationMs: Math.max(0, Date.now() - started)
+        }
+      };
+
+      try {
+        const parsed = parseExchange(exchange);
+        exchanges.push(parsed);
+        warnings.push(...collectImportWarnings(parsed));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Captured exchange was invalid";
+        warnings.push({
+          code: "INVALID_BODY",
+          message: `A proxied exchange was not recorded: ${message}`
+        });
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Proxy capture failed";
+      if (!clientRes.headersSent) {
+        clientRes.statusCode = 500;
+        clientRes.setHeader("content-type", "text/plain; charset=utf-8");
+        clientRes.end("ReproKit proxy capture error.");
+      } else {
+        try { clientRes.destroy(); } catch { /* ignore */ }
+      }
+      warnings.push({
+        code: "INVALID_BODY",
+        message: `Proxy handler error: ${message}`
+      });
+    }
+  });
+
+  await new Promise<void>((resolveListen, rejectListen) => {
+    server.once("error", rejectListen);
+    server.listen(port, host, () => {
+      server.off("error", rejectListen);
+      resolveListen();
+    });
+  });
+
+  const address = server.address();
+  if (address === null || typeof address === "string") {
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    throw new CaptureError("Could not determine proxy listen address.");
+  }
+
+  const actualHost = host;
+  const actualPort = address.port;
+  const url = `http://${actualHost.includes(":") ? `[${actualHost}]` : actualHost}:${actualPort}`;
+
+  return {
+    url,
+    host: actualHost,
+    port: actualPort,
+    target: target.toString(),
+    exchanges: () => exchanges.map((e) => structuredClone(e)),
+    warnings: () => warnings.map((w) => ({ ...w })),
+    stop: async () => {
+      await new Promise<void>((resolveClose, rejectClose) => {
+        server.close((error) => {
+          if (error) rejectClose(error);
+          else resolveClose();
+        });
+      });
+    }
+  };
+}

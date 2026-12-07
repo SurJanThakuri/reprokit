@@ -9,12 +9,14 @@
 5. No raw credentials or original-to-synthetic maps are written by default.
 6. Files are validated and written atomically; unsupported formats fail explicitly.
 
-## Implemented modules (Milestones 1–2)
+## Implemented modules (Milestones 1–3)
 
 ```text
 src/
   capture/
+    har/           HAR 1.2 import/normalization
     json/          JSON fixture import/export
+    proxy/         local forwarding proxy capture
     normalizers/   header canonicalization
     warnings.ts    value-free security warnings
   config/          validated configuration and file loading
@@ -40,7 +42,7 @@ proxy     ─┘                                           │
                                                        └─> atomic JSON export
 ```
 
-HAR and proxy normalizers are not implemented yet. Their output must satisfy the same schema; they must not introduce source-specific shapes.
+HAR and proxy capture normalize into the same schema. Source-specific fields must not leak into the canonical model.
 
 Sanitization has two entry points: `sanitize()` for arbitrary JSON values and `sanitizeExchange()` / `sanitizeExchanges()` for validated exchanges. Each creates one HMAC-based token function per run, so related exchanges share pseudonyms without persisting a mapping.
 
@@ -58,9 +60,9 @@ Sanitization has two entry points: `sanitize()` for arbitrary JSON values and `s
 
 All expected failures extend `ReproKitError`. Validation failures additionally expose path-aware `ValidationError.issues`. Errors never require callers to parse prose, and user-facing messages avoid echoing captured payloads or secrets.
 
-## Proxy safety requirements (future milestone)
+## Proxy safety requirements
 
-The proxy must use an explicit upstream target and bind to loopback by default. It must not expose an unauthenticated listener to a public interface. Authorization, cookie, and configured secret headers must be excluded from persisted captures. Capture failures must not modify upstream responses. Streaming, WebSocket, multipart, and unsupported binary payloads must be reported rather than silently truncated.
+The proxy uses an explicit upstream target and binds to loopback by default. It rejects non-loopback binds and targets with embedded credentials. Authorization/cookie/proxy-authorization and configured excluded headers are not persisted in captured exchanges. Oversized bodies are omitted from capture; request bodies over the limit are rejected with 413 rather than forwarded truncated. CONNECT tunneling is not supported. Streaming/WebSocket support is limited; unsupported cases should fail clearly rather than silently corrupt captures.
 
 ## Deterministic identifiers
 

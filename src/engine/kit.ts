@@ -5,6 +5,11 @@ import {
   type JsonImportOptions
 } from "../capture/json/importer.js";
 import {
+  importHarFile,
+  importHarValue as importHarValueFromData,
+  type HarImportOptions
+} from "../capture/har/importer.js";
+import {
   exportJsonFile,
   type JsonExportOptions
 } from "../capture/json/exporter.js";
@@ -44,6 +49,10 @@ export interface ReproKit {
   importJson(filePath: string): Promise<CaptureImportResult>;
 
   importJsonValue(value: unknown, options?: JsonImportOptions): CaptureImportResult;
+
+  importHar(filePath: string): Promise<CaptureImportResult>;
+
+  importHarValue(value: unknown, options?: HarImportOptions): CaptureImportResult;
 
   /**
    * Export fixtures. If outputPath ends with `.json`, it is used as the file
@@ -141,6 +150,13 @@ export function createReproKit(options: CreateReproKitOptions = {}): ReproKit {
       maxExchanges: config.limits.maxExchangesPerImport
     });
 
+  const importHar = async (filePath: string): Promise<CaptureImportResult> =>
+    importHarFile(filePath, {
+      maxBytes: config.limits.maxImportBytes,
+      maxExchanges: config.limits.maxExchangesPerImport,
+      maxBodyBytes: config.limits.maxBodyBytes
+    });
+
   return {
     config,
 
@@ -150,6 +166,16 @@ export function createReproKit(options: CreateReproKitOptions = {}): ReproKit {
       return importJsonValueFromData(value, {
         maxExchanges: config.limits.maxExchangesPerImport,
         ...importOptions
+      });
+    },
+
+    importHar,
+
+    importHarValue(value, harOptions = {}) {
+      return importHarValueFromData(value, {
+        maxExchanges: config.limits.maxExchangesPerImport,
+        maxBodyBytes: config.limits.maxBodyBytes,
+        ...harOptions
       });
     },
 
