@@ -1,0 +1,12 @@
+{
+  "id": 123,
+  "name": "Sample User",
+  "email": "user-c1deb78e@example.test",
+  "phone": "2025558300",
+  "orders": [
+    {
+      "id": 9001,
+      "total": 4500
+    }
+  ]
+}

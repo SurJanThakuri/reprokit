@@ -1,0 +1,12 @@
+# Normalize text files to LF in the repository while allowing native checkout
+# behavior where needed. Mark binary assets explicitly.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.gz binary

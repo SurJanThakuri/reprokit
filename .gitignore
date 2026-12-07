@@ -1,0 +1,13 @@
+node_modules/
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+dist/
+coverage/
+.reprokit/
+*.log
+.env
+.env.*
+!.env.example

@@ -1,0 +1,185 @@
+# ReproKit
+
+> **Status: Milestone 1 (core engine and data model).** The package name is not finalized; do not assume `reprokit` is available on npm. The package remains `private` to prevent accidental publication until a distinct name and release configuration are chosen.
+
+**Capture once. Sanitize safely. Reproduce anywhere.**
+
+ReproKit is an open-source API fixture toolkit. Offline imports and live capture are designed to normalize into one validated exchange model, then export reusable fixtures with conservative sanitization.
+
+## Available today
+
+- A normalized, strictly validated `CapturedExchange` model.
+- JSON fixture import/export with a versioned on-disk envelope.
+- Stable, content-addressed fixture IDs.
+- Duplicate-safe fixture collections with method/URL/status/source filtering.
+- Config loading and validation for JSON, `.mjs`, `.js`, `.cjs`, and (where the runtime supports it) `.ts`.
+- Atomic fixture writes that cannot leave a partial output file.
+- Security warnings for sensitive headers and URL parameter names without logging their values.
+- Core sanitizer hardening: deterministic mode requires an explicit secret and never falls back to a hardcoded development secret.
+
+HAR import, live proxy capture, comparison, adapters, and the full CLI command set are subsequent milestones. See [docs/roadmap.md](./docs/roadmap.md).
+
+## Requirements
+
+- Node.js 22+
+- Yarn 4
+
+## Development
+
+```bash
+yarn install
+yarn typecheck
+yarn test
+yarn build
+```
+
+`yarn typecheck` type-checks both `src` and `tests` through `tsconfig.test.json`.
+
+## Programmatic API
+
+The package name is not final; examples use `reprokit` as a placeholder.
+
+```ts
+import { createReproKit } from "reprokit";
+
+const reprokit = createReproKit({
+  config: {
+    sanitization: {
+      enabled: true,
+      deterministic: true,
+      secret: process.env.REPROKIT_SANITIZATION_SECRET
+    }
+  }
+});
+
+const imported = await reprokit.importJson("./fixtures/network.json");
+for (const warning of imported.warnings) {
+  console.warn(warning.message);
+}
+
+const sanitized = reprokit.sanitize(imported.exchanges);
+
+// A directory receives `fixtures.json`; a path ending in `.json` is used as-is.
+const output = await reprokit.exportJson(sanitized.data, "./fixtures/sanitized");
+console.log(`Wrote ${output}`);
+```
+
+Methods are closures over their configuration and can be destructured safely.
+
+### Building exchanges
+
+```ts
+import {
+  createFixtureId,
+  parseExchange,
+  FixtureCollection
+} from "reprokit";
+
+const exchange = parseExchange({
+  id: createFixtureId({
+    method: "GET",
+    url: "https://api.example.test/users/1",
+    timestamp: "2026-01-02T03:04:05.000Z"
+  }),
+  timestamp: "2026-01-02T03:04:05.000Z",
+  source: "json",
+  request: {
+    method: "GET",
+    url: "https://api.example.test/users/1",
+    headers: { accept: "application/json" }
+  },
+  response: {
+    status: 200,
+    headers: { "content-type": "application/json" },
+    body: { kind: "json", value: { id: 1 } },
+    durationMs: 12
+  }
+});
+
+const collection = new FixtureCollection([exchange]);
+```
+
+Validation rejects unknown fields, unsafe IDs, embedded URL credentials, unresolved repeated-header ambiguity, malformed timestamps, and non-JSON values inside JSON bodies. See [docs/data-model.md](./docs/data-model.md).
+
+## Fixture file format
+
+```json
+{
+  "format": "reprokit.fixtures",
+  "version": 1,
+  "exchanges": []
+}
+```
+
+`importJson` accepts this envelope, a bare array of exchanges, or a single exchange object. Unsupported formats and versions fail with a structured error instead of being guessed. The importer enforces file-size and exchange-count limits, detects duplicate IDs, and reports malformed entries by indexed path.
+
+## Configuration
+
+`reprokit init` creates `reprokit.config.json`:
+
+```json
+{
+  "output": "./fixtures",
+  "sanitization": {
+    "enabled": true,
+    "deterministic": true,
+    "fields": {
+      "email": "email",
+      "phone": "phone",
+      "password": "remove",
+      "accessToken": "remove",
+      "refreshToken": "remove"
+    }
+  }
+}
+```
+
+| Option | Default | Notes |
+| --- | --- | --- |
+| `output` | `./fixtures` | Default export directory. |
+| `sanitization.enabled` | `true` | Disabling it causes the CLI to refuse to write a file that appears sanitized. |
+| `sanitization.deterministic` | `true` | Requires an explicit `secret`. |
+| `sanitization.secret` | none | Prefer `REPROKIT_SANITIZATION_SECRET`; never commit it. |
+| `sanitization.fields` | `{}` | Explicit `email`, `phone`, `remove`, or `redact` rules. |
+| `capture.sources` | all three | `json`, `har`, `proxy`. |
+| `capture.proxy.host` | `127.0.0.1` | Loopback by default when proxy capture lands. |
+| `capture.proxy.port` | `8787` | |
+| `limits.maxImportBytes` | 25 MiB | Checked before reading a JSON fixture. |
+| `limits.maxExchangesPerImport` | 10,000 | |
+| `limits.maxBodyBytes` | 10 MiB | Reserved for HAR/proxy capture. |
+
+Unknown configuration keys are rejected so a misspelled security option cannot silently fall back to a permissive default. Configuration is loaded with `loadConfigFile()` or discovered with `findConfigFile()`.
+
+## CLI (current)
+
+```powershell
+yarn build
+node ./dist/cli.js --help
+
+node ./dist/cli.js init
+$env:REPROKIT_SANITIZATION_SECRET = "<long-random-secret>"
+node ./dist/cli.js sanitize ./examples/sample-response.json
+```
+
+`init` never overwrites an existing config. `sanitize` writes atomically, refuses to overwrite its input, honors config limits and field rules, and requires a secret in deterministic mode.
+
+## Security model
+
+Capture is opt-in. Imported fixtures are **not** sanitized automatically; import warnings only identify risky header names and query parameter names. Automatic field detection is heuristic and is not proof of anonymization. Always review the sanitization report and unclassified keys before sharing fixtures.
+
+Deterministic pseudonymization requires a secret supplied through configuration or `REPROKIT_SANITIZATION_SECRET`. Without one it fails closed. There is no hardcoded fallback.
+
+The sanitizer accepts JSON-compatible values only. Circular references, non-plain objects, unsupported primitives, and input nested more than 100 levels deep are rejected instead of being silently rewritten or dropped. Config and CLI JSON inputs accept an optional UTF-8 byte-order mark.
+
+See [SECURITY.md](./SECURITY.md) for limitations and reporting guidance.
+
+## Documentation
+
+- [Architecture](./docs/architecture.md)
+- [Normalized data model](./docs/data-model.md)
+- [Roadmap](./docs/roadmap.md)
+- [Contributing](./CONTRIBUTING.md)
+
+## License
+
+MIT. See [LICENSE](./LICENSE).
