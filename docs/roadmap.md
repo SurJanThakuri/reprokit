@@ -26,11 +26,11 @@
 - [x] Local forwarding proxy with explicit target, loopback default, exclusions, and body limits.
 - [x] Cross-platform integration tests against a mock upstream.
 
-## 0.4 — Reproduction
+## 0.4 — Reproduction (Milestone 4 complete)
 
-- Fixture comparison with configurable volatile fields.
-- Playwright and MSW generators.
-- CI examples.
+- [x] Fixture comparison with configurable volatile fields.
+- [x] Playwright and MSW generators.
+- [x] CI examples.
 
 ## Later
 

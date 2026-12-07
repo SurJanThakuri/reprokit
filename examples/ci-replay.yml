@@ -1,0 +1,30 @@
+name: replay-fixtures
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Install
+        run: yarn install --immutable
+
+      - name: Sanitize fixtures (example)
+        env:
+          REPROKIT_SANITIZATION_SECRET: ${{ secrets.REPROKIT_SANITIZATION_SECRET }}
+        run: |
+          node ./dist/cli.js sanitize ./fixtures/input.json --output ./fixtures/sanitized.json
+
+      # Re-run your tests against replayed fixtures (Playwright/MSW/etc.)
+      # - run: yarn test

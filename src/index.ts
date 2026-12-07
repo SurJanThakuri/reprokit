@@ -52,6 +52,23 @@ export {
   type ProxyCaptureOptions,
   type ProxyCaptureSession
 } from "./capture/proxy/proxy.js";
+export {
+  compareExchanges,
+  type CompareOptions,
+  type ComparisonResult,
+  type Difference,
+  type DifferenceKind
+} from "./compare/compare.js";
+export {
+  generatePlaywrightRoute,
+  generatePlaywrightTest,
+  type PlaywrightGeneratorOptions
+} from "./adapters/playwright.js";
+export {
+  generateMswHandler,
+  generateMswHandlers,
+  type MswGeneratorOptions
+} from "./adapters/msw.js";
 
 export {
   getHeader,

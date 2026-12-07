@@ -1,6 +1,6 @@
 # ReproKit
 
-> **Status: Milestone 3 (capture).** The package name is not finalized; do not assume `reprokit` is available on npm. The package remains `private` to prevent accidental publication until a distinct name and release configuration are chosen.
+> **Status: Milestone 4 (reproduction).** The package name is not finalized; do not assume `reprokit` is available on npm. The package remains `private` to prevent accidental publication until a distinct name and release configuration are chosen.
 
 **Capture once. Sanitize safely. Reproduce anywhere.**
 
@@ -21,8 +21,11 @@ ReproKit is an open-source API fixture toolkit. Offline imports and live capture
 - Explicit field, header, query, and cookie rules with `email`, `phone`, `remove`, `redact`, or `token` actions.
 - HAR 1.2 import with base64 body decoding, body-size limits, and path-aware malformed-entry reporting.
 - Local forwarding proxy capture with explicit target, loopback-only bind, sensitive-header exclusion, and body-size limits.
+- Fixture comparison with configurable volatile-field ignores.
+- Playwright and MSW code generators.
+- CI example workflow.
 
-Comparison, adapters, and the full CLI command set are subsequent milestones. See [docs/roadmap.md](./docs/roadmap.md).
+The full CLI command set is a subsequent milestone. See [docs/roadmap.md](./docs/roadmap.md).
 
 ## Requirements
 
@@ -39,6 +42,25 @@ yarn build
 ```
 
 `yarn typecheck` type-checks both `src` and `tests` through `tsconfig.test.json`.
+
+## Compare and generate
+
+```ts
+import {
+  compareExchanges,
+  generateMswHandlers,
+  generatePlaywrightTest
+} from "reprokit";
+
+const diff = compareExchanges(expected, actual, {
+  ignorePaths: ["response.headers.date"]
+});
+
+const playwright = generatePlaywrightTest([expected]);
+const msw = generateMswHandlers([expected]);
+```
+
+`compareExchanges` ignores volatile fields (IDs, timestamps, duration, common request-id/date headers) by default; pass `ignorePaths` / `ignoreHeaderNames` to control this.
 
 ## HAR import and proxy capture
 

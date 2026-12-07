@@ -9,16 +9,18 @@
 5. No raw credentials or original-to-synthetic maps are written by default.
 6. Files are validated and written atomically; unsupported formats fail explicitly.
 
-## Implemented modules (Milestones 1–3)
+## Implemented modules (Milestones 1–4)
 
 ```text
 src/
+  adapters/        Playwright/MSW code generators
   capture/
     har/           HAR 1.2 import/normalization
     json/          JSON fixture import/export
     proxy/         local forwarding proxy capture
     normalizers/   header canonicalization
     warnings.ts    value-free security warnings
+  compare/         fixture/exchange comparison
   config/          validated configuration and file loading
   engine/          createReproKit public instance
   errors/          structured error classes
