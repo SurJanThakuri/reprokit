@@ -217,4 +217,99 @@ describe("CLI", () => {
     expect(result.status).toBe(0);
     expect(result.stderr).toContain("Deterministic");
   });
+
+  it("imports a HAR file into a normalized fixture envelope", async () => {
+    await writeFile(
+      join(directory, "recording.har"),
+      JSON.stringify({
+        log: {
+          entries: [
+            {
+              startedDateTime: "2026-01-02T03:04:05.000Z",
+              request: { method: "GET", url: "https://api.example.test/users", headers: [] },
+              response: {
+                status: 200,
+                headers: [{ name: "content-type", value: "application/json" }],
+                content: { mimeType: "application/json", text: "{\"ok\":true}" }
+              }
+            }
+          ]
+        }
+      }),
+      "utf8"
+    );
+
+    const result = runCli(["import", "recording.har"], directory);
+    expect(result.status).toBe(0);
+
+    const output = JSON.parse(
+      await readFile(join(directory, "recording.normalized.json"), "utf8")
+    ) as { format: string; exchanges: Array<{ source: string; response: { status: number } }> };
+    expect(output.format).toBe("reprokit.fixtures");
+    expect(output.exchanges[0]?.source).toBe("har");
+    expect(output.exchanges[0]?.response.status).toBe(200);
+  });
+
+  it("lists fixtures with filters", async () => {
+    await writeFile(
+      join(directory, "fixtures.json"),
+      JSON.stringify({
+        format: "reprokit.fixtures",
+        version: 1,
+        exchanges: [
+          {
+            id: "rk_0123456789abcdef01234567",
+            timestamp: "2026-01-02T03:04:05.000Z",
+            source: "json",
+            request: { method: "GET", url: "https://api.example.test/a", headers: {} },
+            response: { status: 200, headers: {} }
+          },
+          {
+            id: "rk_0123456789abcdef01234568",
+            timestamp: "2026-01-02T03:04:06.000Z",
+            source: "json",
+            request: { method: "POST", url: "https://api.example.test/b", headers: {} },
+            response: { status: 201, headers: {} }
+          }
+        ]
+      }),
+      "utf8"
+    );
+
+    const result = runCli(["fixtures", "fixtures.json", "--method", "POST"], directory);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("Exchanges: 1");
+    expect(result.stdout).toContain("POST https://api.example.test/b");
+    expect(result.stdout).not.toContain("https://api.example.test/a");
+  });
+
+  it("compares fixtures and exits non-zero on differences", async () => {
+    const base = {
+      format: "reprokit.fixtures",
+      version: 1,
+      exchanges: [
+        {
+          id: "rk_0123456789abcdef01234567",
+          timestamp: "2026-01-02T03:04:05.000Z",
+          source: "json",
+          request: { method: "GET", url: "https://api.example.test/a", headers: {} },
+          response: { status: 200, headers: {}, body: { kind: "json", value: { ok: true } } }
+        }
+      ]
+    };
+    await writeFile(join(directory, "a.json"), JSON.stringify(base), "utf8");
+    await writeFile(
+      join(directory, "b.json"),
+      JSON.stringify({
+        ...base,
+        exchanges: [{ ...base.exchanges[0], response: { status: 500, headers: {}, body: { kind: "json", value: { ok: false } } } }]
+      }),
+      "utf8"
+    );
+
+    const result = runCli(["compare", "a.json", "b.json"], directory);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("Differences found");
+    expect(result.stdout).toContain("response.status");
+  });
 });

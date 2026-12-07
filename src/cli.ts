@@ -8,11 +8,14 @@ import {
   DEFAULT_CONFIG_FILE_NAME
 } from "./config/load.js";
 import { parseConfig } from "./config/config.js";
-import { importJsonValue } from "./capture/json/importer.js";
+import { importJsonFile, importJsonValue } from "./capture/json/importer.js";
+import { importHarValue } from "./capture/har/importer.js";
 import { createFixtureFile } from "./capture/json/exporter.js";
+import { compareExchanges } from "./compare/compare.js";
+import { FixtureCollection } from "./fixtures/collection.js";
 import type { CapturedExchange } from "./types/exchange.js";
 import { FIXTURE_FILE_FORMAT } from "./types/fixtures.js";
-import type { FixtureFileMetadata } from "./types/fixtures.js";
+import type { CaptureImportResult, FixtureFileMetadata } from "./types/fixtures.js";
 import {
   CaptureError,
   ConfigurationError,
@@ -56,6 +59,100 @@ function samePath(first: string, second: string): boolean {
   return process.platform === "win32"
     ? first.toLowerCase() === second.toLowerCase()
     : first === second;
+}
+
+async function loadConfig(configPathOption: string | undefined) {
+  const configPath =
+    configPathOption === undefined
+      ? await findConfigFile()
+      : resolve(configPathOption);
+  return configPath === undefined ? parseConfig() : loadConfigFile(configPath);
+}
+
+async function readJsonInput(source: string, maxImportBytes: number): Promise<unknown> {
+  let fileSize: number;
+  try {
+    const info = await stat(source);
+    if (!info.isFile()) {
+      throw new CaptureError(`Input path is not a file: ${source}`, {
+        code: "INPUT_NOT_A_FILE",
+        details: { path: source }
+      });
+    }
+    fileSize = info.size;
+  } catch (error) {
+    if (error instanceof CaptureError) throw error;
+    throw new CaptureError(`Could not access input file: ${source}`, {
+      cause: error,
+      code: "INPUT_UNREADABLE",
+      details: { path: source }
+    });
+  }
+
+  if (fileSize > maxImportBytes) {
+    throw new LimitExceededError(
+      `Input file is ${fileSize} bytes, exceeding the limit of ${maxImportBytes} bytes.`,
+      {
+        details: {
+          path: source,
+          found: fileSize,
+          limit: maxImportBytes,
+          setting: "limits.maxImportBytes"
+        }
+      }
+    );
+  }
+
+  let raw: string;
+  try {
+    raw = await readFile(source, "utf8");
+  } catch (error) {
+    throw new CaptureError(`Could not read input file: ${source}`, {
+      cause: error,
+      code: "INPUT_UNREADABLE",
+      details: { path: source }
+    });
+  }
+
+  try {
+    return JSON.parse(stripBom(raw));
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "unknown parse error";
+    throw new CaptureError(`Invalid JSON in input file ${source}: ${detail}`, {
+      code: "INVALID_JSON",
+      details: { path: source }
+    });
+  }
+}
+
+function looksLikeHar(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const log = value["log"];
+  return isRecord(log) && Array.isArray(log["entries"]);
+}
+
+async function importAnyFile(
+  source: string,
+  config: ReturnType<typeof parseConfig>
+): Promise<CaptureImportResult> {
+  const parsed = await readJsonInput(source, config.limits.maxImportBytes);
+  if (looksLikeHar(parsed)) {
+    const result = importHarValue(parsed, {
+      maxExchanges: config.limits.maxExchangesPerImport,
+      maxBodyBytes: config.limits.maxBodyBytes
+    });
+    return { ...result, sourcePath: source };
+  }
+  const result = importJsonValue(parsed, {
+    maxExchanges: config.limits.maxExchangesPerImport
+  });
+  return { ...result, sourcePath: source };
+}
+
+function printWarnings(warnings: readonly { message: string }[]): void {
+  for (const warning of warnings) {
+    console.warn(`Warning: ${warning.message}`);
+  }
 }
 
 const program = new Command();
@@ -282,6 +379,142 @@ program
       }
     }
   );
+
+program
+  .command("import <input>")
+  .description("Import a JSON fixture or HAR file and write a normalized ReproKit fixture envelope.")
+  .option("-o, --output <path>", "Output file path")
+  .option("-c, --config <path>", "Configuration file path")
+  .action(async (input: string, options: { output?: string; config?: string }) => {
+    const source = resolve(input);
+    const config = await loadConfig(options.config);
+    const imported = await importAnyFile(source, config);
+
+    const ext = extname(source).toLowerCase();
+    const output = resolve(
+      options.output ??
+        ((ext === ".json" || ext === ".har")
+          ? source.slice(0, -ext.length) + ".normalized.json"
+          : `${source}.normalized.json`)
+    );
+    if (samePath(output, source)) {
+      throw new ConfigurationError("Refusing to overwrite the input file. Choose a different --output path.");
+    }
+
+    const file = createFixtureFile(imported.exchanges);
+    await writeFileAtomic(output, `${JSON.stringify(file, null, 2)}\n`);
+
+    console.log(`Wrote ${output}`);
+    console.log(`Imported ${imported.exchanges.length} exchange(s).`);
+    printWarnings(imported.warnings);
+  });
+
+program
+  .command("fixtures <input>")
+  .description("List exchanges from a JSON fixture or HAR file.")
+  .option("-c, --config <path>", "Configuration file path")
+  .option("--method <method>", "Filter by HTTP method")
+  .option("--url <url>", "Filter by exact URL")
+  .option("--status <status>", "Filter by status code")
+  .option("--source <source>", "Filter by source (json|har|proxy)")
+  .option("--json", "Print machine-readable JSON")
+  .action(async (input: string, options: { config?: string; method?: string; url?: string; status?: string; source?: string; json?: boolean }) => {
+    const source = resolve(input);
+    const config = await loadConfig(options.config);
+    const imported = await importAnyFile(source, config);
+    const collection = new FixtureCollection(imported.exchanges);
+
+    const filter: { method?: string; url?: string; status?: number; source?: "json" | "har" | "proxy" } = {};
+    if (options.method) filter.method = options.method;
+    if (options.url) filter.url = options.url;
+    if (options.status) {
+      const status = Number(options.status);
+      if (!Number.isInteger(status)) {
+        throw new ConfigurationError(`Invalid --status value: ${options.status}`);
+      }
+      filter.status = status;
+    }
+    if (options.source) {
+      if (options.source !== "json" && options.source !== "har" && options.source !== "proxy") {
+        throw new ConfigurationError(`Invalid --source value: ${options.source}`);
+      }
+      filter.source = options.source;
+    }
+
+    const exchanges = collection.filter(filter);
+
+    if (options.json) {
+      console.log(JSON.stringify(exchanges, null, 2));
+      return;
+    }
+
+    console.log(`Exchanges: ${exchanges.length}`);
+    for (const exchange of exchanges) {
+      console.log(`${exchange.id} ${exchange.request.method} ${exchange.request.url} -> ${exchange.response.status} (${exchange.source})`);
+    }
+    printWarnings(imported.warnings);
+  });
+
+program
+  .command("compare <expected> <actual>")
+  .description("Compare two fixture/JSON/HAR files and report differences.")
+  .option("-c, --config <path>", "Configuration file path")
+  .option("--ignore <paths>", "Comma-separated dot paths to ignore")
+  .option("--json", "Print machine-readable JSON")
+  .action(async (expectedInput: string, actualInput: string, options: { config?: string; ignore?: string; json?: boolean }) => {
+    const config = await loadConfig(options.config);
+    const expected = (await importAnyFile(resolve(expectedInput), config)).exchanges;
+    const actual = (await importAnyFile(resolve(actualInput), config)).exchanges;
+
+    const ignorePaths = options.ignore
+      ? options.ignore.split(",").map((v) => v.trim()).filter((v) => v.length > 0)
+      : undefined;
+
+    const max = Math.max(expected.length, actual.length);
+    const results: Array<{ index: number; same: boolean; differences: ReturnType<typeof compareExchanges>["differences"] }> = [];
+
+    for (let index = 0; index < max; index += 1) {
+      const left = expected[index];
+      const right = actual[index];
+      if (!left || !right) {
+        results.push({
+          index,
+          same: false,
+          differences: [{
+            path: "$",
+            kind: "changed",
+            expected: left ? left.id : undefined,
+            actual: right ? right.id : undefined
+          }]
+        });
+        continue;
+      }
+      const compared = compareExchanges(left, right, ignorePaths ? { ignorePaths } : {});
+      results.push({ index, same: compared.same, differences: compared.differences });
+    }
+
+    const same = results.every((r) => r.same);
+    if (options.json) {
+      console.log(JSON.stringify({ same, results }, null, 2));
+    } else {
+      if (same) {
+        console.log(`No differences (${results.length} exchange(s) compared).`);
+      } else {
+        console.log(`Differences found (${results.length} exchange(s) compared):`);
+        for (const result of results) {
+          if (result.same) continue;
+          console.log(`- exchange[${result.index}]`);
+          for (const diff of result.differences) {
+            console.log(`  ${diff.kind} ${diff.path}`);
+          }
+        }
+      }
+    }
+
+    if (!same) {
+      process.exitCode = 1;
+    }
+  });
 
 program.parseAsync().catch((error: unknown) => {
   if (error instanceof ReproKitError) {

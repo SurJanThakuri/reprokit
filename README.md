@@ -25,7 +25,7 @@ ReproKit is an open-source API fixture toolkit. Offline imports and live capture
 - Playwright and MSW code generators.
 - CI example workflow.
 
-The full CLI command set is a subsequent milestone. See [docs/roadmap.md](./docs/roadmap.md).
+See [docs/roadmap.md](./docs/roadmap.md) for remaining ideas.
 
 ## Requirements
 
@@ -217,18 +217,25 @@ Validation rejects unknown fields, unsafe IDs, embedded URL credentials, unresol
 
 Unknown configuration keys are rejected so a misspelled security option cannot silently fall back to a permissive default. Configuration is loaded with `loadConfigFile()` or discovered with `findConfigFile()`.
 
-## CLI (current)
+## CLI
 
 ```powershell
 yarn build
 node ./dist/cli.js --help
 
 node ./dist/cli.js init
+node ./dist/cli.js import ./recording.har -o ./fixtures/normalized.json
+node ./dist/cli.js fixtures ./fixtures/normalized.json --method GET
+node ./dist/cli.js compare ./fixtures/expected.json ./fixtures/actual.json --json
 $env:REPROKIT_SANITIZATION_SECRET = "<long-random-secret>"
-node ./dist/cli.js sanitize ./examples/sample-response.json
+node ./dist/cli.js sanitize ./fixtures/normalized.json
 ```
 
-`init` never overwrites an existing config. `sanitize` writes atomically, refuses to overwrite its input, honors config limits and rules, and requires a secret in deterministic mode. A fixture envelope, exchange array, or exchange object is sanitized with header, cookie, and query rules and written back as a validated fixture envelope; other JSON is sanitized with the generic field pipeline.
+- `init` creates `reprokit.config.json` and never overwrites an existing config.
+- `import` normalizes JSON fixtures or HAR recordings into a validated ReproKit fixture envelope.
+- `fixtures` lists/filter exchanges (`--method`, `--url`, `--status`, `--source`, `--json`).
+- `compare` reports structural differences (exit code 1 when different; `--ignore` accepts comma-separated paths).
+- `sanitize` writes atomically, refuses to overwrite its input, honors config limits and rules, and requires a secret in deterministic mode. Fixture inputs are sanitized with header/cookie/query rules and written as a validated fixture envelope; other JSON uses the generic field pipeline.
 
 ## Security model
 

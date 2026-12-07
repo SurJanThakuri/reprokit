@@ -10,7 +10,7 @@
 - [x] Validated configuration loading.
 - [x] Conservative sanitizer foundation; deterministic mode requires an explicit secret.
 - [x] Import security warnings that never include sensitive values.
-- [ ] Full CLI command set (`import`, `fixtures`, `compare`) — Milestone 6.
+- [x] Full CLI command set (`import`, `fixtures`, `compare`).
 
 ## 0.2 — Sanitization (Milestone 2 complete)
 

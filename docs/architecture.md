@@ -30,7 +30,7 @@ src/
   schema/          Zod schemas and validation helpers
   types/           public exchange, fixture, and sanitization types
   util/            atomic file writes
-  cli.ts           init and sanitize commands
+  cli.ts           init, import, fixtures, compare, sanitize commands
   index.ts         public exports
 ```
 
