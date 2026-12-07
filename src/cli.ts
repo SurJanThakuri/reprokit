@@ -8,6 +8,11 @@ import {
   DEFAULT_CONFIG_FILE_NAME
 } from "./config/load.js";
 import { parseConfig } from "./config/config.js";
+import { importJsonValue } from "./capture/json/importer.js";
+import { createFixtureFile } from "./capture/json/exporter.js";
+import type { CapturedExchange } from "./types/exchange.js";
+import { FIXTURE_FILE_FORMAT } from "./types/fixtures.js";
+import type { FixtureFileMetadata } from "./types/fixtures.js";
 import {
   CaptureError,
   ConfigurationError,
@@ -15,13 +20,36 @@ import {
   LimitExceededError,
   ReproKitError
 } from "./errors/index.js";
-import { sanitize } from "./sanitizer/sanitize.js";
+import {
+  sanitize,
+  sanitizeExchanges,
+  type SanitizeExchangeOptions,
+  type SanitizeOptions
+} from "./sanitizer/sanitize.js";
 import { writeFileAtomic } from "./util/atomic-write.js";
 
 const CLI_VERSION = "0.1.0";
 
 function stripBom(contents: string): string {
   return contents.charCodeAt(0) === 0xfeff ? contents.slice(1) : contents;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Detect fixture input without trying to validate it here. */
+function looksLikeFixture(value: unknown): boolean {
+  if (isRecord(value)) {
+    if (value["format"] === FIXTURE_FILE_FORMAT) return true;
+    return isRecord(value["request"]) && isRecord(value["response"]);
+  }
+  if (Array.isArray(value) && value.length > 0) {
+    return value.every(
+      (item) => isRecord(item) && isRecord(item["request"]) && isRecord(item["response"])
+    );
+  }
+  return false;
 }
 
 function samePath(first: string, second: string): boolean {
@@ -62,7 +90,10 @@ program
             password: "remove",
             accessToken: "remove",
             refreshToken: "remove"
-          }
+          },
+          headers: {},
+          query: {},
+          cookies: "token"
         }
       },
       null,
@@ -175,11 +206,44 @@ program
         );
       }
 
-      const result = sanitize(parsed, {
+      const sanitizeOptions: SanitizeOptions = {
         deterministic: config.sanitization.deterministic,
         fields: config.sanitization.fields,
         ...(secret === undefined ? {} : { secret })
-      });
+      };
+
+      let serialized: string;
+      let report: ReturnType<typeof sanitize>["report"];
+      let importWarnings: { message: string }[] = [];
+
+      if (looksLikeFixture(parsed)) {
+        const exchangeOptions: SanitizeExchangeOptions = {
+          ...sanitizeOptions,
+          headers: config.sanitization.headers,
+          query: config.sanitization.query,
+          cookies: config.sanitization.cookies
+        };
+        const imported = importJsonValue(parsed, {
+          maxExchanges: config.limits.maxExchangesPerImport
+        });
+        importWarnings = imported.warnings;
+
+        const result = sanitizeExchanges(imported.exchanges, exchangeOptions);
+        report = result.report;
+
+        const metadata = isRecord(parsed) ? parsed["metadata"] : undefined;
+        const file = createFixtureFile(
+          result.data as CapturedExchange[],
+          metadata === undefined
+            ? {}
+            : { metadata: metadata as FixtureFileMetadata }
+        );
+        serialized = `${JSON.stringify(file, null, 2)}\n`;
+      } else {
+        const result = sanitize(parsed, sanitizeOptions);
+        report = result.report;
+        serialized = `${JSON.stringify(result.data, null, 2)}\n`;
+      }
 
       const output = resolve(
         options.output ??
@@ -195,7 +259,7 @@ program
       }
 
       try {
-        await writeFileAtomic(output, `${JSON.stringify(result.data, null, 2)}\n`);
+        await writeFileAtomic(output, serialized);
       } catch (error) {
         throw new ExportError(`Could not write sanitized output: ${output}`, {
           cause: error,
@@ -205,10 +269,16 @@ program
 
       console.log(`Wrote ${output}`);
       console.log(
-        `Scanned ${result.report.scannedValues} values; transformed ${result.report.transformedValues}.`
+        `Scanned ${report.scannedValues} values; transformed ${report.transformedValues}.`
       );
-      for (const warning of result.report.warnings) {
+      for (const warning of importWarnings) {
+        console.warn(`Warning: ${warning.message}`);
+      }
+      for (const warning of report.warnings) {
         console.warn(`Warning: ${warning}`);
+      }
+      for (const item of report.reviewItems) {
+        console.warn(`Review ${item.path}: ${item.message}`);
       }
     }
   );

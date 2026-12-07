@@ -36,7 +36,10 @@ describe("configuration", () => {
     expect(config.sanitization).toEqual({
       enabled: true,
       deterministic: true,
-      fields: {}
+      fields: {},
+      headers: {},
+      query: {},
+      cookies: "token"
     });
     expect(config.sanitization.secret).toBeUndefined();
     expect(config.capture.sources).toEqual(["json", "har", "proxy"]);
@@ -50,10 +53,14 @@ describe("configuration", () => {
 
     first.capture.sources.push("json");
     first.sanitization.fields.email = "email";
+    first.sanitization.headers.authorization = "redact";
+    first.sanitization.query.access_token = "remove";
     first.limits.maxImportBytes = 1;
 
     expect(second.capture.sources).toEqual(["json", "har", "proxy"]);
     expect(second.sanitization.fields).toEqual({});
+    expect(second.sanitization.headers).toEqual({});
+    expect(second.sanitization.query).toEqual({});
     expect(second.limits).toEqual(DEFAULT_LIMITS);
   });
 
@@ -79,6 +86,9 @@ describe("configuration", () => {
       email: "email",
       password: "remove"
     });
+    expect(config.sanitization.headers).toEqual({});
+    expect(config.sanitization.query).toEqual({});
+    expect(config.sanitization.cookies).toBe("token");
     expect(config.capture.proxy).toEqual({
       host: DEFAULT_PROXY_HOST,
       port: DEFAULT_PROXY_PORT,
@@ -89,6 +99,32 @@ describe("configuration", () => {
     expect(config.limits.maxExchangesPerImport).toBe(
       DEFAULT_LIMITS.maxExchangesPerImport
     );
+  });
+
+  it("validates header, query, and cookie sanitization rules", () => {
+    const config = parseConfig({
+      sanitization: {
+        headers: { Authorization: "token", "x-custom": "remove" },
+        query: { access_token: "remove", email: "email" },
+        cookies: "redact"
+      }
+    });
+
+    expect(config.sanitization.headers).toEqual({
+      Authorization: "token",
+      "x-custom": "remove"
+    });
+    expect(config.sanitization.query).toEqual({
+      access_token: "remove",
+      email: "email"
+    });
+    expect(config.sanitization.cookies).toBe("redact");
+
+    expect(() =>
+      parseConfig({
+        sanitization: { cookies: "email" as never }
+      })
+    ).toThrow(ConfigurationError);
   });
 
   it("rejects unknown keys so misspelled options do not pass silently", () => {

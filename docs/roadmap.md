@@ -12,13 +12,13 @@
 - [x] Import security warnings that never include sensitive values.
 - [ ] Full CLI command set (`import`, `fixtures`, `compare`) — Milestone 6.
 
-## 0.2 — Sanitization (Milestone 2)
+## 0.2 — Sanitization (Milestone 2 complete)
 
-- Field and pattern detection with manual-review reporting.
-- Header, cookie, and URL query sanitization.
-- Deterministic mapping shared across related fixtures.
-- User-defined transformations.
-- Expanded security tests and documentation.
+- [x] Field and pattern detection with manual-review reporting.
+- [x] Header, cookie, and URL query sanitization.
+- [x] Deterministic mapping shared across related fixtures.
+- [x] User-defined transformations.
+- [x] Expanded security tests and documentation.
 
 ## 0.3 — Capture
 

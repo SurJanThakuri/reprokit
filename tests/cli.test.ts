@@ -99,6 +99,59 @@ describe("CLI", () => {
     expect(output["total"]).toBe(10);
   });
 
+  it("sanitizes fixture envelopes with header, cookie, and query rules", async () => {
+    await writeFile(
+      join(directory, "fixtures.json"),
+      JSON.stringify({
+        format: "reprokit.fixtures",
+        version: 1,
+        exchanges: [
+          {
+            id: "rk_0123456789abcdef01234567",
+            timestamp: "2026-01-02T03:04:05.000Z",
+            source: "json",
+            request: {
+              method: "GET",
+              url: "https://api.example.test/users?access_token=query-secret",
+              headers: {
+                authorization: "Bearer header-secret",
+                cookie: "session=cookie-secret"
+              }
+            },
+            response: {
+              status: 200,
+              headers: { "content-type": "application/json" },
+              body: { kind: "json", value: { total: 1 } }
+            }
+          }
+        ]
+      }),
+      "utf8"
+    );
+
+    const result = runCli(["sanitize", "fixtures.json"], directory, "cli-secret");
+    expect(result.status).toBe(0);
+
+    const output = JSON.parse(
+      await readFile(join(directory, "fixtures.sanitized.json"), "utf8")
+    ) as {
+      format: string;
+      exchanges: Array<{
+        request: { url: string; headers: Record<string, string> };
+      }>;
+    };
+
+    expect(output.format).toBe("reprokit.fixtures");
+    const request = output.exchanges[0]!.request;
+    expect(request.headers["authorization"]).toBe("[REDACTED]");
+    expect(request.headers["cookie"]).not.toContain("cookie-secret");
+    expect(request.headers["cookie"]).toContain("session=");
+    expect(request.url).not.toContain("query-secret");
+    expect(new URL(request.url).searchParams.get("access_token")).toBe(
+      "[REDACTED]"
+    );
+  });
+
   it("sanitizes a UTF-8 file with a byte-order mark", async () => {
     await writeFile(
       join(directory, "bom.json"),

@@ -116,3 +116,5 @@ The `metadata` field is optional. Exports omit `exportedAt` unless the caller su
 - `limits.maxBodyBytes` is reserved for HAR and proxy capture.
 - Fixture writes go to a temporary file in the destination directory and are renamed into place.
 - Import warnings identify sensitive header names and query parameter names but never include their values.
+- Exchange-aware sanitization preserves IDs, header names, cookie names, `Set-Cookie` attributes, query parameter order, and repeated parameters while replacing sensitive values.
+- Sanitization re-validates every rewritten exchange, so malformed output cannot pass export validation.

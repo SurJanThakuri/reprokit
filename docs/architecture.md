@@ -9,7 +9,7 @@
 5. No raw credentials or original-to-synthetic maps are written by default.
 6. Files are validated and written atomically; unsupported formats fail explicitly.
 
-## Implemented modules (Milestone 1)
+## Implemented modules (Milestones 1–2)
 
 ```text
 src/
@@ -22,7 +22,7 @@ src/
   errors/          structured error classes
   fixtures/        FixtureCollection
   ids/             canonical JSON and stable fixture IDs
-  sanitizer/       conservative field sanitization
+  sanitizer/       field, header, cookie, and query sanitization
   schema/          Zod schemas and validation helpers
   types/           public exchange, fixture, and sanitization types
   util/            atomic file writes
@@ -42,13 +42,15 @@ proxy     ─┘                                           │
 
 HAR and proxy normalizers are not implemented yet. Their output must satisfy the same schema; they must not introduce source-specific shapes.
 
+Sanitization has two entry points: `sanitize()` for arbitrary JSON values and `sanitizeExchange()` / `sanitizeExchanges()` for validated exchanges. Each creates one HMAC-based token function per run, so related exchanges share pseudonyms without persisting a mapping.
+
 ## Layering
 
 - `types/` contains no runtime dependencies.
 - `schema/` owns validation and normalization of the common model.
 - `capture/*` reads external formats and produces canonical exchanges.
 - `fixtures/` owns duplicate-safe in-memory management.
-- `sanitizer/` transforms arbitrary JSON and produces a report.
+- `sanitizer/` transforms JSON bodies, headers, cookies, and URL query parameters, and produces a path-aware report. Exchange-aware entry points re-validate their output.
 - `engine/` composes modules into the public API. No method relies on `this`.
 - `cli.ts` is a thin presentation layer over the engine and config modules.
 

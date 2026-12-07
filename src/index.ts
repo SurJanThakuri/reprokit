@@ -80,7 +80,13 @@ export {
   type ParsedCapturedResponse
 } from "./schema/exchange.js";
 
-export { sanitize, type SanitizeOptions } from "./sanitizer/sanitize.js";
+export {
+  sanitize,
+  sanitizeExchange,
+  sanitizeExchanges,
+  type SanitizeExchangeOptions,
+  type SanitizeOptions
+} from "./sanitizer/sanitize.js";
 
 export {
   CaptureError,

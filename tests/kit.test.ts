@@ -144,14 +144,73 @@ describe("createReproKit", () => {
     expect(result.report.warnings.join(" ")).toContain("Deterministic");
   });
 
+  it("sanitizes exchanges through the public instance API", () => {
+    const reprokit = createReproKit({
+      config: { sanitization: { secret: "public-exchange-secret" } }
+    });
+
+    const result = reprokit.sanitizeExchange(
+      makeExchange({
+        url: "https://api.example.test/users?access_token=secret-token"
+      })
+    );
+
+    expect(result.data.request.url).not.toContain("secret-token");
+    expect(new URL(result.data.request.url).searchParams.get("access_token")).toBe(
+      "[REDACTED]"
+    );
+  });
+
+  it("applies configured header, query, and cookie rules", () => {
+    const reprokit = createReproKit({
+      config: {
+        sanitization: {
+          secret: "configured-rules-secret",
+          headers: { authorization: "token", "x-trace-id": "remove" },
+          query: { utm_source: "remove", contact: "email" },
+          cookies: "redact"
+        }
+      }
+    });
+
+    const result = reprokit.sanitizeExchange(
+      makeExchange({
+        url:
+          "https://api.example.test/users" +
+          "?utm_source=newsletter&contact=person%40example.com&keep=1",
+        requestHeaders: {
+          authorization: "Bearer header-secret",
+          "x-trace-id": "trace-value",
+          cookie: "session=cookie-secret"
+        },
+        responseHeaders: {
+          "set-cookie": "session=cookie-secret; Path=/; HttpOnly"
+        }
+      })
+    );
+
+    const url = new URL(result.data.request.url);
+    expect(url.searchParams.has("utm_source")).toBe(false);
+    expect(url.searchParams.get("contact")).toMatch(/@example\.test$/);
+    expect(url.searchParams.get("keep")).toBe("1");
+    expect(result.data.request.headers["authorization"]).toMatch(
+      /^tok_[a-f0-9]{12}$/
+    );
+    expect(result.data.request.headers).not.toHaveProperty("x-trace-id");
+    expect(result.data.request.headers["cookie"]).toBe("[REDACTED]");
+    expect(result.data.response.headers["set-cookie"]).toBe("[REDACTED]");
+  });
+
   it("imports and sanitizes exchanges with a configured secret", async () => {
     const path = join(directory, "input.json");
     await writeFile(
       path,
       JSON.stringify([
         makeExchange({
+          url: "https://api.example.test/users?access_token=query-secret",
           requestHeaders: {
-            authorization: "Bearer should-not-survive"
+            authorization: "Bearer should-not-survive",
+            cookie: "session=cookie-secret"
           },
           responseBody: {
             kind: "json",
@@ -173,6 +232,10 @@ describe("createReproKit", () => {
     const exchange = result.data[0];
 
     expect(exchange?.request.headers["authorization"]).toBe("[REDACTED]");
+    expect(exchange?.request.headers["cookie"]).not.toContain("cookie-secret");
+    expect(exchange?.request.url).not.toContain("query-secret");
+    const sanitizedUrl = new URL(exchange?.request.url ?? "");
+    expect(sanitizedUrl.searchParams.get("access_token")).toBe("[REDACTED]");
     const body = exchange?.response.body;
     expect(body?.kind).toBe("json");
     if (body?.kind === "json") {
@@ -180,7 +243,7 @@ describe("createReproKit", () => {
       expect(JSON.stringify(body.value)).not.toContain("person@example.test");
       expect(JSON.stringify(body.value)).not.toContain("secret");
     }
-    expect(result.importWarnings).toHaveLength(1);
+    expect(result.importWarnings).toHaveLength(2);
     expect(result.report.warnings.length).toBeGreaterThan(0);
   });
 

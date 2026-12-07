@@ -1,6 +1,6 @@
 # ReproKit
 
-> **Status: Milestone 1 (core engine and data model).** The package name is not finalized; do not assume `reprokit` is available on npm. The package remains `private` to prevent accidental publication until a distinct name and release configuration are chosen.
+> **Status: Milestone 2 (sanitization pipeline).** The package name is not finalized; do not assume `reprokit` is available on npm. The package remains `private` to prevent accidental publication until a distinct name and release configuration are chosen.
 
 **Capture once. Sanitize safely. Reproduce anywhere.**
 
@@ -15,7 +15,10 @@ ReproKit is an open-source API fixture toolkit. Offline imports and live capture
 - Config loading and validation for JSON, `.mjs`, `.js`, `.cjs`, and (where the runtime supports it) `.ts`.
 - Atomic fixture writes that cannot leave a partial output file.
 - Security warnings for sensitive headers and URL parameter names without logging their values.
-- Core sanitizer hardening: deterministic mode requires an explicit secret and never falls back to a hardcoded development secret.
+- Exchange-aware sanitization for sensitive headers, cookies, and URL query parameters.
+- Deterministic pseudonyms shared across related exchanges in one sanitization run.
+- Structured manual-review reporting with path-aware `reviewItems`.
+- Explicit field, header, query, and cookie rules with `email`, `phone`, `remove`, `redact`, or `token` actions.
 
 HAR import, live proxy capture, comparison, adapters, and the full CLI command set are subsequent milestones. See [docs/roadmap.md](./docs/roadmap.md).
 
@@ -57,7 +60,10 @@ for (const warning of imported.warnings) {
   console.warn(warning.message);
 }
 
-const sanitized = reprokit.sanitize(imported.exchanges);
+const sanitized = reprokit.sanitizeExchanges(imported.exchanges);
+for (const item of sanitized.report.reviewItems) {
+  console.warn(`${item.path}: ${item.message}`);
+}
 
 // A directory receives `fixtures.json`; a path ending in `.json` is used as-is.
 const output = await reprokit.exportJson(sanitized.data, "./fixtures/sanitized");
@@ -65,6 +71,17 @@ console.log(`Wrote ${output}`);
 ```
 
 Methods are closures over their configuration and can be destructured safely.
+
+### Sanitizing exchanges
+
+`sanitizeExchange()` handles one exchange; `sanitizeExchanges()` handles a related set with one shared pseudonym mapping, so the same original email, cookie, or token receives the same synthetic value everywhere:
+
+```ts
+const result = reprokit.sanitizeExchange(exchange);
+console.log(result.report.scannedValues, result.report.transformedValues);
+```
+
+`sanitize(data)` remains the generic JSON-only entry point for arbitrary values. The exchange-aware functions also add header, cookie, and URL query rules, then re-validate the result against the exchange schema.
 
 ### Building exchanges
 
@@ -129,7 +146,10 @@ Validation rejects unknown fields, unsafe IDs, embedded URL credentials, unresol
       "password": "remove",
       "accessToken": "remove",
       "refreshToken": "remove"
-    }
+    },
+    "headers": {},
+    "query": {},
+    "cookies": "token"
   }
 }
 ```
@@ -140,7 +160,10 @@ Validation rejects unknown fields, unsafe IDs, embedded URL credentials, unresol
 | `sanitization.enabled` | `true` | Disabling it causes the CLI to refuse to write a file that appears sanitized. |
 | `sanitization.deterministic` | `true` | Requires an explicit `secret`. |
 | `sanitization.secret` | none | Prefer `REPROKIT_SANITIZATION_SECRET`; never commit it. |
-| `sanitization.fields` | `{}` | Explicit `email`, `phone`, `remove`, or `redact` rules. |
+| `sanitization.fields` | `{}` | JSON key rules: `email`, `phone`, `token`, `remove`, or `redact`. |
+| `sanitization.headers` | `{}` | Header-name rules, matched case-insensitively. |
+| `sanitization.query` | `{}` | URL query-parameter rules, matched exactly. |
+| `sanitization.cookies` | `token` | How `Cookie` and `Set-Cookie` values are treated: `token`, `redact`, or `remove`. |
 | `capture.sources` | all three | `json`, `har`, `proxy`. |
 | `capture.proxy.host` | `127.0.0.1` | Loopback by default when proxy capture lands. |
 | `capture.proxy.port` | `8787` | |
@@ -161,13 +184,15 @@ $env:REPROKIT_SANITIZATION_SECRET = "<long-random-secret>"
 node ./dist/cli.js sanitize ./examples/sample-response.json
 ```
 
-`init` never overwrites an existing config. `sanitize` writes atomically, refuses to overwrite its input, honors config limits and field rules, and requires a secret in deterministic mode.
+`init` never overwrites an existing config. `sanitize` writes atomically, refuses to overwrite its input, honors config limits and rules, and requires a secret in deterministic mode. A fixture envelope, exchange array, or exchange object is sanitized with header, cookie, and query rules and written back as a validated fixture envelope; other JSON is sanitized with the generic field pipeline.
 
 ## Security model
 
-Capture is opt-in. Imported fixtures are **not** sanitized automatically; import warnings only identify risky header names and query parameter names. Automatic field detection is heuristic and is not proof of anonymization. Always review the sanitization report and unclassified keys before sharing fixtures.
+Capture is opt-in. Imported fixtures are **not** sanitized automatically; import warnings only identify risky header names and query parameter names. Automatic field detection is heuristic and is not proof of anonymization.
 
-Deterministic pseudonymization requires a secret supplied through configuration or `REPROKIT_SANITIZATION_SECRET`. Without one it fails closed. There is no hardcoded fallback.
+Exchange-aware sanitization covers JSON bodies, sensitive headers, cookies (including each `Set-Cookie` value while preserving attributes), and URL query parameters. Values without a rule are left unchanged and surfaced through `report.reviewItems` for manual review; review items contain paths and reasons, never the original values. Always review the report before sharing fixtures.
+
+Deterministic pseudonymization requires a secret supplied through configuration or `REPROKIT_SANITIZATION_SECRET`. Without one it fails closed. There is no hardcoded fallback. The secret is never written to fixtures or reports.
 
 The sanitizer accepts JSON-compatible values only. Circular references, non-plain objects, unsupported primitives, and input nested more than 100 levels deep are rejected instead of being silently rewritten or dropped. Config and CLI JSON inputs accept an optional UTF-8 byte-order mark.
 

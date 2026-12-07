@@ -2,7 +2,10 @@ import { z } from "zod";
 import { ConfigurationError, type ValidationIssue } from "../errors/index.js";
 import { summarizeIssues, zodIssuesToValidationIssues } from "../schema/format.js";
 import type { CaptureSource } from "../types/exchange.js";
-import type { SanitizationAction } from "../types/sanitization.js";
+import type {
+  CookieSanitizationAction,
+  SanitizationAction
+} from "../types/sanitization.js";
 
 export const DEFAULT_PROXY_HOST = "127.0.0.1";
 export const DEFAULT_PROXY_PORT = 8787;
@@ -40,6 +43,12 @@ export interface SanitizationConfigInput {
   /** Supply via a secret manager or environment variable; never commit it. */
   secret?: string | undefined;
   fields?: Record<string, SanitizationAction> | undefined;
+  /** Header-name rules. Matching is case-insensitive. */
+  headers?: Record<string, SanitizationAction> | undefined;
+  /** Query-parameter rules. Matching is exact and case-sensitive. */
+  query?: Record<string, SanitizationAction> | undefined;
+  /** How all Cookie and Set-Cookie values are treated. */
+  cookies?: CookieSanitizationAction | undefined;
 }
 
 export interface ReproKitConfig {
@@ -66,6 +75,9 @@ export interface ResolvedSanitizationConfig {
   deterministic: boolean;
   secret?: string | undefined;
   fields: Record<string, SanitizationAction>;
+  headers: Record<string, SanitizationAction>;
+  query: Record<string, SanitizationAction>;
+  cookies: CookieSanitizationAction;
 }
 
 export interface ResolvedReproKitConfig {
@@ -75,7 +87,15 @@ export interface ResolvedReproKitConfig {
   limits: ReproKitLimits;
 }
 
-const sanitizationActionSchema = z.enum(["email", "phone", "remove", "redact"]);
+const sanitizationActionSchema = z.enum([
+  "email",
+  "phone",
+  "remove",
+  "redact",
+  "token"
+]);
+
+const cookieSanitizationActionSchema = z.enum(["token", "redact", "remove"]);
 
 const sanitizationFieldNameSchema = z
   .string()
@@ -139,7 +159,14 @@ const sanitizationSchema = z
     secret: z.string().min(1).optional(),
     fields: z
       .record(sanitizationFieldNameSchema, sanitizationActionSchema)
-      .default(() => ({}))
+      .default(() => ({})),
+    headers: z
+      .record(sanitizationFieldNameSchema, sanitizationActionSchema)
+      .default(() => ({})),
+    query: z
+      .record(sanitizationFieldNameSchema, sanitizationActionSchema)
+      .default(() => ({})),
+    cookies: cookieSanitizationActionSchema.default("token")
   })
   .strict();
 
@@ -161,7 +188,10 @@ const configSchema = z
     sanitization: sanitizationSchema.default(() => ({
       enabled: true,
       deterministic: true,
-      fields: {}
+      fields: {},
+      headers: {},
+      query: {},
+      cookies: "token" as const
     })),
     capture: captureSchema.default(() => ({
       sources: [...defaultSources]

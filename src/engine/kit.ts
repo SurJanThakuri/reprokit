@@ -13,7 +13,13 @@ import {
   type ReproKitConfig,
   type ResolvedReproKitConfig
 } from "../config/config.js";
-import { sanitize, type SanitizeOptions } from "../sanitizer/sanitize.js";
+import {
+  sanitize,
+  sanitizeExchange as sanitizeExchangeWithOptions,
+  sanitizeExchanges as sanitizeExchangesWithOptions,
+  type SanitizeExchangeOptions,
+  type SanitizeOptions
+} from "../sanitizer/sanitize.js";
 import type { CapturedExchange } from "../types/exchange.js";
 import type {
   CaptureImportResult,
@@ -52,6 +58,12 @@ export interface ReproKit {
 
   sanitize<T>(data: T): SanitizationResult<T>;
 
+  sanitizeExchange(exchange: CapturedExchange): SanitizationResult<CapturedExchange>;
+
+  sanitizeExchanges(
+    exchanges: readonly CapturedExchange[]
+  ): SanitizationResult<CapturedExchange[]>;
+
   importAndSanitize(
     filePath: string
   ): Promise<ImportAndSanitizeResult<CapturedExchange[]>>;
@@ -69,6 +81,7 @@ function disabledReport(): SanitizationReport {
     scannedValues: 0,
     transformedValues: 0,
     unclassifiedKeys: [],
+    reviewItems: [],
     warnings: [
       "Sanitization is disabled in configuration. Raw captured values will be exported unchanged."
     ]
@@ -82,19 +95,44 @@ function disabledReport(): SanitizationReport {
 export function createReproKit(options: CreateReproKitOptions = {}): ReproKit {
   const config = parseConfig(options.config ?? {});
 
+  const sanitizeOptions: SanitizeOptions = {
+    deterministic: config.sanitization.deterministic,
+    fields: config.sanitization.fields,
+    ...(config.sanitization.secret === undefined
+      ? {}
+      : { secret: config.sanitization.secret })
+  };
+
+  const exchangeSanitizeOptions: SanitizeExchangeOptions = {
+    ...sanitizeOptions,
+    headers: config.sanitization.headers,
+    query: config.sanitization.query,
+    cookies: config.sanitization.cookies
+  };
+
   const sanitizeWithConfig = <T>(data: T): SanitizationResult<T> => {
     if (!config.sanitization.enabled) {
       return { data, report: disabledReport() };
     }
-
-    const sanitizeOptions: SanitizeOptions = {
-      deterministic: config.sanitization.deterministic,
-      fields: config.sanitization.fields,
-      ...(config.sanitization.secret === undefined
-        ? {}
-        : { secret: config.sanitization.secret })
-    };
     return sanitize(data, sanitizeOptions);
+  };
+
+  const sanitizeExchangeWithConfig = (
+    exchange: CapturedExchange
+  ): SanitizationResult<CapturedExchange> => {
+    if (!config.sanitization.enabled) {
+      return { data: exchange, report: disabledReport() };
+    }
+    return sanitizeExchangeWithOptions(exchange, exchangeSanitizeOptions);
+  };
+
+  const sanitizeExchangesWithConfig = (
+    exchanges: readonly CapturedExchange[]
+  ): SanitizationResult<CapturedExchange[]> => {
+    if (!config.sanitization.enabled) {
+      return { data: [...exchanges], report: disabledReport() };
+    }
+    return sanitizeExchangesWithOptions(exchanges, exchangeSanitizeOptions);
   };
 
   const importJson = async (filePath: string): Promise<CaptureImportResult> =>
@@ -121,9 +159,13 @@ export function createReproKit(options: CreateReproKitOptions = {}): ReproKit {
 
     sanitize: sanitizeWithConfig,
 
+    sanitizeExchange: sanitizeExchangeWithConfig,
+
+    sanitizeExchanges: sanitizeExchangesWithConfig,
+
     async importAndSanitize(filePath) {
       const imported = await importJson(filePath);
-      const result = sanitizeWithConfig(imported.exchanges);
+      const result = sanitizeExchangesWithConfig(imported.exchanges);
       return { ...result, importWarnings: imported.warnings };
     }
   };

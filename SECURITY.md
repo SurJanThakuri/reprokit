@@ -11,13 +11,17 @@ Never submit real personal data, credentials, authorization headers, cookies, or
 - Import warnings identify sensitive header names and URL query parameter names without including their values.
 - Structured errors do not echo captured payloads or module source code.
 - Deterministic sanitization fails closed when no secret is supplied. There is no hardcoded fallback secret.
+- Exchange-aware sanitization rewrites sensitive headers, cookies, and URL query parameters; unmatched values are reported for manual review instead of being dropped.
+- Review items expose only paths and reasons, never original values or the sanitization secret.
 - Fixture files are written atomically and import size limits are checked before reading.
 
 ## Known limitations
 
 - Automatic sensitive-field detection is heuristic and must not be treated as proof of anonymization.
-- The sanitizer accepts JSON-compatible values only. It rejects circular references, non-plain objects (such as `Date` or `Map`), unsupported primitives, and input nested deeper than 100 levels instead of silently rewriting or dropping them.
-- The sanitizer currently covers field names, email/phone-shaped values, header keys, and explicit rules. URL, cookie, and relationship-aware replacement are planned for Milestone 2.
-- Unknown fields and unclassified email-like values are reported for manual review; they are not guaranteed safe.
+- The generic sanitizer accepts JSON-compatible values only. It rejects circular references, non-plain objects (such as `Date` or `Map`), unsupported primitives, and input nested deeper than 100 levels instead of silently rewriting or dropping them.
+- Header and query detection uses name-based heuristics. A secret stored under an unrecognized name will be reported for review, not rewritten. Configure rules explicitly for non-standard fields.
+- Cookie value handling preserves names and `Set-Cookie` attributes. Malformed cookie segments are redacted rather than exported verbatim, but cookie parsing is not a full RFC 6265 implementation.
+- Values embedded in free-text bodies are reported for review; the sanitizer does not rewrite unstructured text.
+- Sanitization does not encrypt or verify fixtures. Anyone with the fixture file and the ability to correlate values can inspect the synthetic output.
 - HAR import and proxy capture are not implemented yet. Their security requirements are documented in `docs/architecture.md`.
 - The npm package is `private` and must not be published until the name and release configuration are reviewed.

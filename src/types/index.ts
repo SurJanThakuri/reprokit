@@ -29,7 +29,10 @@ export {
   FIXTURE_FILE_VERSION
 } from "./fixtures.js";
 export type {
+  CookieSanitizationAction,
   SanitizationAction,
   SanitizationReport,
-  SanitizationResult
+  SanitizationResult,
+  SanitizationReviewItem,
+  SanitizationReviewKind
 } from "./sanitization.js";
