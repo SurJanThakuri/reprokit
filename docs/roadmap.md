@@ -1,39 +1,28 @@
-# Roadmap
+﻿# Roadmap / backlog
 
-## 0.1 — Core (Milestone 1 complete)
+Status after `v0.1.0`: core capture/sanitize/reproduce flow is shipped (`reprokit-fixtures`, `reprokit` CLI). The items below are backlog, not commitments.
 
-- [x] Normalized capture model with explicit body encodings.
-- [x] Strict validation schemas and structured validation errors.
-- [x] Stable, content-addressed fixture identifiers.
-- [x] JSON fixture import/export with versioned envelope, limits, duplicate checks, and atomic writes.
-- [x] Duplicate-safe fixture collection and filtering.
-- [x] Validated configuration loading.
-- [x] Conservative sanitizer foundation; deterministic mode requires an explicit secret.
-- [x] Import security warnings that never include sensitive values.
-- [x] Full CLI command set (`import`, `fixtures`, `compare`).
+## P0 — correctness / safety
 
-## 0.2 — Sanitization (Milestone 2 complete)
+- **Proxy request-body policy redesign.** Oversized request bodies are currently rejected with `413` (safe: no truncation, no unbounded buffering). Decide and implement a bounded streaming mode that can forward while still recording an omitted/redacted body marker.
+- **HAR/proxy edge-path coverage.** Raise branch coverage for `src/capture/har/importer.ts` and `src/capture/proxy/proxy.ts` (redirects, malformed entries, aborts, header edge cases).
+- **Sanitizer confidence.** Add opt-in detectors for common token formats (JWT, bearer-like blobs) with conservative review output; keep false-positive risk explicit.
 
-- [x] Field and pattern detection with manual-review reporting.
-- [x] Header, cookie, and URL query sanitization.
-- [x] Deterministic mapping shared across related fixtures.
-- [x] User-defined transformations.
-- [x] Expanded security tests and documentation.
+## P1 — product
 
-## 0.3 — Capture (Milestone 3 complete)
+- **Compare ergonomics.** Decide whether `--match id|request` should be more discoverable/default in some flows; keep index mode for positional diffs. Improve diff output for large fixtures.
+- **Proxy capture scope.** Evaluate CONNECT tunneling, WebSocket, and SSE. If unsupported, keep failing clearly; if supported, define redaction/size limits first.
+- **Capture filters.** URL/method/header exclusion rules for proxy capture (allowlist/denylist) to reduce accidental sensitive capture.
+- **Fixture metadata.** Optional labels/tags and stable ordering controls for review workflows.
 
-- [x] HAR 1.2 importer with base64 and malformed-entry reporting.
-- [x] Local forwarding proxy with explicit target, loopback default, exclusions, and body limits.
-- [x] Cross-platform integration tests against a mock upstream.
+## P2 — developer experience
 
-## 0.4 — Reproduction (Milestone 4 complete)
+- **CLI JSON/report output.** Machine-readable report mode for sanitize/compare/import.
+- **More adapters/examples.** Playwright/MSW examples against a small real app fixture set; keep examples synthetic.
+- **Docs.** Threat-model examples, “what sanitization does not guarantee”, and a release troubleshooting guide.
 
-- [x] Fixture comparison with configurable volatile fields.
-- [x] Playwright and MSW generators.
-- [x] CI examples.
+## Non-goals (for now)
 
-## Later
-
-- OpenAPI-derived fixtures.
-- More adapters.
-- Database export formats.
+- Claiming anonymization/proof of safety.
+- Publishing real captures or secrets.
+- Silent fallback secrets or permissive sanitization defaults.
