@@ -38,10 +38,11 @@ See [docs/roadmap.md](./docs/roadmap.md) for remaining ideas.
 yarn install
 yarn typecheck
 yarn test
+yarn test:coverage
 yarn build
 ```
 
-`yarn typecheck` type-checks both `src` and `tests` through `tsconfig.test.json`.
+`yarn typecheck` type-checks both `src` and `tests` through `tsconfig.test.json`. `yarn test:coverage` writes a text summary to the console and an HTML report to the git-ignored `coverage/` directory.
 
 ## Compare and generate
 
