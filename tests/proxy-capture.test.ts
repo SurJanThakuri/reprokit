@@ -1,6 +1,8 @@
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+﻿import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { connect } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { startProxyCapture } from "../src/capture/proxy/proxy.js";
+import { ConfigurationError, ValidationError } from "../src/errors/index.js";
 
 interface StartedServer {
   url: string;
@@ -63,6 +65,14 @@ describe("proxy capture", () => {
       startProxyCapture({ target: "https://api.example.test", host: "0.0.0.0", port: 0 })
     ).rejects.toThrow(/loopback/i);
   });
+
+  it("rejects invalid targets and invalid limits", async () => {
+    await expect(startProxyCapture({ target: "ftp://api.example.test" })).rejects.toBeInstanceOf(ConfigurationError);
+    await expect(startProxyCapture({ target: "https://user:pass@api.example.test" })).rejects.toBeInstanceOf(ConfigurationError);
+    await expect(startProxyCapture({ target: "https://api.example.test", port: 70000 })).rejects.toBeInstanceOf(ConfigurationError);
+    await expect(startProxyCapture({ target: "https://api.example.test", maxBodyBytes: 0 })).rejects.toBeInstanceOf(ValidationError);
+  });
+
   it("forwards requests and captures sanitized exchanges", async () => {
     const upstream = await startUpstream(async (req, res) => {
       const body = await readBody(req);
@@ -109,6 +119,90 @@ describe("proxy capture", () => {
       kind: "json",
       value: { ok: true, received: { name: "Ada" } }
     });
+  });
+
+  it("returns 501 for CONNECT requests", async () => {
+    const upstream = await startUpstream((_req, res) => {
+      res.statusCode = 200;
+      res.end("ok");
+    });
+    cleanups.push(upstream.close);
+
+    const proxy = await startProxyCapture({ target: upstream.url, port: 0 });
+    cleanups.push(proxy.stop);
+
+    const raw = await new Promise<string>((resolve, reject) => {
+      const socket = connect(proxy.port, "127.0.0.1");
+      let data = "";
+      socket.setEncoding("utf8");
+      socket.on("data", (chunk) => {
+        data += chunk;
+        if (data.includes("\r\n\r\n")) {
+          socket.destroy();
+          resolve(data);
+        }
+      });
+      socket.on("end", () => resolve(data));
+      socket.on("close", () => resolve(data));
+      socket.on("error", (error) => {
+        if (data.length > 0) resolve(data);
+        else reject(error);
+      });
+      socket.write("CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\n\r\n");
+    });
+
+    expect(raw).toContain("501");
+    expect(raw).toContain("CONNECT tunneling is not supported");
+  });
+
+  it("returns 502 and records a warning when upstream is unreachable", async () => {
+    const deadServer = createServer();
+    await new Promise<void>((resolve) => deadServer.listen(0, "127.0.0.1", resolve));
+    const address = deadServer.address();
+    if (address === null || typeof address === "string") throw new Error("bad address");
+    const deadUrl = `http://127.0.0.1:${address.port}`;
+    await new Promise<void>((resolve) => deadServer.close(() => resolve()));
+
+    const proxy = await startProxyCapture({ target: deadUrl, port: 0 });
+    cleanups.push(proxy.stop);
+
+    const response = await fetch(`${proxy.url}/down`);
+    expect(response.status).toBe(502);
+    expect(await response.text()).toContain("Upstream request failed");
+
+    expect(proxy.warnings()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "INVALID_BODY",
+          message: expect.stringContaining("Proxy upstream request failed")
+        })
+      ])
+    );
+  });
+
+  it("omits configured excluded headers from captured exchanges", async () => {
+    const upstream = await startUpstream((req, res) => {
+      res.setHeader("x-secret", "response-secret");
+      res.end("ok");
+    });
+    cleanups.push(upstream.close);
+
+    const proxy = await startProxyCapture({
+      target: upstream.url,
+      port: 0,
+      excludeHeaders: ["x-secret", "x-request-secret"]
+    });
+    cleanups.push(proxy.stop);
+
+    const response = await fetch(`${proxy.url}/headers`, {
+      headers: { "x-request-secret": "req-secret", "x-safe": "safe" }
+    });
+    expect(response.status).toBe(200);
+
+    const exchange = proxy.exchanges()[0]!;
+    expect(exchange.request.headers["x-safe"]).toBe("safe");
+    expect(exchange.request.headers).not.toHaveProperty("x-request-secret");
+    expect(exchange.response.headers).not.toHaveProperty("x-secret");
   });
 
   it("rejects oversized request bodies with 413 to avoid truncated forwarding", async () => {
@@ -186,5 +280,30 @@ describe("proxy capture", () => {
       contentType: "text/plain"
     });
     expect(proxy.warnings().some((warning) => warning.code === "BODY_OMITTED")).toBe(true);
+  });
+
+  it("captures binary response bodies", async () => {
+    const bytes = Buffer.from([0xde, 0xad, 0xbe, 0xef]);
+    const upstream = await startUpstream((_req, res) => {
+      res.statusCode = 200;
+      res.setHeader("content-type", "application/octet-stream");
+      res.end(bytes);
+    });
+    cleanups.push(upstream.close);
+
+    const proxy = await startProxyCapture({ target: upstream.url, port: 0 });
+    cleanups.push(proxy.stop);
+
+    const response = await fetch(`${proxy.url}/bin`);
+    expect(response.status).toBe(200);
+    const body = Buffer.from(await response.arrayBuffer());
+    expect(body.equals(bytes)).toBe(true);
+
+    const exchange = proxy.exchanges()[0]!;
+    expect(exchange.response.body).toEqual({
+      kind: "binary",
+      base64: bytes.toString("base64"),
+      contentType: "application/octet-stream"
+    });
   });
 });

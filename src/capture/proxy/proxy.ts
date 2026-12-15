@@ -434,6 +434,17 @@ export async function startProxyCapture(
     }
   });
 
+  server.on("connect", (_req, socket) => {
+    socket.write(
+      "HTTP/1.1 501 Not Implemented\r\n" +
+        "content-type: text/plain; charset=utf-8\r\n" +
+        "connection: close\r\n" +
+        "\r\n" +
+        "CONNECT tunneling is not supported by ReproKit proxy capture."
+    );
+    socket.destroy();
+  });
+
   await new Promise<void>((resolveListen, rejectListen) => {
     server.once("error", rejectListen);
     server.listen(port, host, () => {
