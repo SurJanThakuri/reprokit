@@ -1,6 +1,6 @@
 # ReproKit
 
-> **Status: Milestone 4 (reproduction).** The package name is not finalized; do not assume `reprokit` is available on npm. The package remains `private` to prevent accidental publication until a distinct name and release configuration are chosen.
+> **Status: Milestone 4 (reproduction).** The package is named `reprokit-fixtures` and installs a `reprokit` command, but it is not published yet. It remains `private` until an explicit release; see [docs/release.md](./docs/release.md) for the checklist.
 
 **Capture once. Sanitize safely. Reproduce anywhere.**
 
@@ -31,6 +31,20 @@ See [docs/roadmap.md](./docs/roadmap.md) for remaining ideas and [examples/](./e
 
 - Node.js 22.18+ (the development toolchain, `tsup` 9, requires it)
 - Yarn 4
+
+## Install
+
+The package is not on npm yet. Build and install the packed tarball:
+
+```bash
+yarn build
+yarn pack -o reprokit-fixtures.tgz
+yarn add -D ./reprokit-fixtures.tgz
+```
+
+The package installs a `reprokit` command. `yarn verify:package` checks a packed
+tarball the same way a consumer would, and [docs/release.md](./docs/release.md)
+covers publishing.
 
 ## Development
 
@@ -85,10 +99,10 @@ The proxy requires an explicit target, binds to loopback by default, excludes se
 
 ## Programmatic API
 
-The package name is not final; examples use `reprokit` as a placeholder.
+The CLI is installed as `reprokit`; the package itself is `reprokit-fixtures`.
 
 ```ts
-import { createReproKit } from "reprokit";
+import { createReproKit } from "reprokit-fixtures";
 
 const reprokit = createReproKit({
   config: {

@@ -1,14 +1,36 @@
 {
-  "name": "reprokit",
+  "name": "reprokit-fixtures",
   "version": "0.1.0",
   "description": "Capture, sanitize, and reproduce API fixtures.",
   "license": "MIT",
+  "author": "Surjan Thakuri",
+  "homepage": "https://github.com/SurJanThakuri/reprokit#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SurJanThakuri/reprokit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/SurJanThakuri/reprokit/issues"
+  },
+  "keywords": [
+    "api",
+    "fixtures",
+    "testing",
+    "replay",
+    "sanitization",
+    "har",
+    "proxy",
+    "playwright",
+    "msw"
+  ],
   "type": "module",
   "engines": {
     "node": ">=22.18.0"
   },
   "packageManager": "yarn@4.18.0",
-  "bin": "./dist/cli.js",
+  "bin": {
+    "reprokit": "./dist/cli.js"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -20,6 +42,8 @@
   "files": [
     "dist",
     "docs",
+    "examples",
+    "CHANGELOG.md",
     "README.md",
     "SECURITY.md",
     "LICENSE"
@@ -31,6 +55,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "examples:build": "tsx scripts/build-examples.ts",
+    "verify:package": "tsx scripts/verify-package.ts",
     "typecheck": "tsc --noEmit -p tsconfig.test.json",
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "prepack": "yarn build"

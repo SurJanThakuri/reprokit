@@ -1604,9 +1604,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"reprokit@workspace:.":
+"reprokit-fixtures@workspace:.":
   version: 0.0.0-use.local
-  resolution: "reprokit@workspace:."
+  resolution: "reprokit-fixtures@workspace:."
   dependencies:
     "@types/node": "npm:^22.0.0"
     "@vitest/coverage-v8": "npm:^4.1.12"

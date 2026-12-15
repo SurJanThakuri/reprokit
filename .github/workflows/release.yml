@@ -1,0 +1,71 @@
+name: Release
+
+# Tag-driven verification. This workflow never publishes to npm: registry
+# credentials are deliberately absent, so a stray tag cannot ship a package.
+# Publishing stays a manual step documented in docs/release.md.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Verify and draft release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22.x
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Check tag matches package version
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          version="$(node -p "require('./package.json').version")"
+          if [ "$tag" != "$version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package version $version."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      - name: Typecheck
+        run: yarn typecheck
+
+      - name: Test
+        run: yarn test
+
+      - name: Audit dependencies
+        run: yarn npm audit --all --recursive
+
+      - name: Build
+        run: yarn build
+
+      - name: Pack
+        run: yarn pack -o "${{ runner.temp }}/reprokit-fixtures.tgz"
+
+      - name: Verify packed artifact
+        run: yarn verify:package "${{ runner.temp }}/reprokit-fixtures.tgz"
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "${{ runner.temp }}/reprokit-fixtures.tgz" \
+            --draft \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes
