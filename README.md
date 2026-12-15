@@ -29,7 +29,7 @@ See [docs/roadmap.md](./docs/roadmap.md) for remaining ideas.
 
 ## Requirements
 
-- Node.js 22+
+- Node.js 22.18+ (the development toolchain, `tsup` 9, requires it)
 - Yarn 4
 
 ## Development
