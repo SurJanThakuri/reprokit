@@ -25,7 +25,7 @@ ReproKit is an open-source API fixture toolkit. Offline imports and live capture
 - Playwright and MSW code generators.
 - CI example workflow.
 
-See [docs/roadmap.md](./docs/roadmap.md) for remaining ideas.
+See [docs/roadmap.md](./docs/roadmap.md) for remaining ideas and [examples/](./examples) for a runnable sample input, its generated sanitized output, and a CI replay workflow template.
 
 ## Requirements
 
