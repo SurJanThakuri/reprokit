@@ -176,11 +176,55 @@ const omittedBodySchema = z
   })
   .strict();
 
+const sseEventSchema = z
+  .object({
+    id: z.string().optional(),
+    event: z.string().optional(),
+    data: z.string(),
+    retry: z.number().int().nonnegative().optional()
+  })
+  .strict();
+
+const sseBodySchema = z
+  .object({
+    ...bodyMetadataShape,
+    kind: z.literal("sse"),
+    events: z.array(sseEventSchema),
+    truncated: z.boolean().optional()
+  })
+  .strict();
+
+const webSocketFrameSchema = z
+  .object({
+    direction: z.enum(["client", "server"]),
+    timestamp: z.string().datetime({ offset: true }),
+    opcode: z.enum(["text", "binary", "ping", "pong", "close"]),
+    data: z.string().optional(),
+    base64: z.string().optional(),
+    truncated: z.boolean().optional()
+  })
+  .strict();
+
+const webSocketBodySchema = z
+  .object({
+    ...bodyMetadataShape,
+    kind: z.literal("websocket"),
+    url: z.string().min(1),
+    protocol: z.string().optional(),
+    frames: z.array(webSocketFrameSchema),
+    truncated: z.boolean().optional(),
+    closeCode: z.number().int().optional(),
+    closeReason: z.string().optional()
+  })
+  .strict();
+
 export const capturedBodySchema = z.discriminatedUnion("kind", [
   jsonBodySchema,
   textBodySchema,
   binaryBodySchema,
-  omittedBodySchema
+  omittedBodySchema,
+  sseBodySchema,
+  webSocketBodySchema
 ]);
 
 const httpUrlSchema = z

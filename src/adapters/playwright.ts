@@ -27,6 +27,9 @@ function bodyForExchange(exchange: CapturedExchange): string | undefined {
       return JSON.stringify(body.text);
     case "binary":
       return `Buffer.from(${JSON.stringify(body.base64)}, "base64")`;
+    case "sse":
+      return JSON.stringify(body.events.map((e) => `data: ${e.data}`).join("\n\n"));
+    case "websocket":
     case "omitted":
       return undefined;
   }
@@ -49,6 +52,8 @@ export function generatePlaywrightRoute(exchange: CapturedExchange): string {
     lines.push(`      body: ${body},`);
   } else if (exchange.response.body?.kind === "omitted") {
     lines.push(`      // Body was omitted in the fixture (${exchange.response.body.reason}).`);
+  } else if (exchange.response.body?.kind === "websocket") {
+    lines.push(`      // WebSocket handshake capture; Playwright route cannot replay WebSocket frames.`);
   }
   lines.push(`    });`);
   lines.push(`  });`);

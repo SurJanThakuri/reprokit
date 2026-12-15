@@ -26,6 +26,10 @@ export interface ProxyCaptureOptions {
   allow?: readonly string[];
   /** Matching request URLs are rejected with 403 and not forwarded. */
   deny?: readonly string[];
+  /** Capture WebSocket upgrades (opt-in). Default false rejects with 501. */
+  captureWebSocket?: boolean;
+  /** Max WebSocket frames to record per connection. Default 200. */
+  maxWebSocketFrames?: number;
 }
 
 export interface ProxyCaptureSession {
@@ -132,11 +136,31 @@ function makeBody(
   exceeded: boolean
 ): CapturedBody | undefined {
   if (exceeded) {
+    if (isSseMediaType(contentType)) {
+      // Preserve whatever we captured before limit as partial SSE.
+      const text = buffer.toString("utf8");
+      const events = text.length > 0 ? parseSseEvents(text) : [];
+      return {
+        kind: "sse",
+        events,
+        truncated: true,
+        ...(contentType === undefined ? {} : { contentType })
+      };
+    }
     return contentType === undefined
       ? { kind: "omitted", reason: "size-limit" }
       : { kind: "omitted", reason: "size-limit", contentType };
   }
   if (buffer.length === 0) return undefined;
+
+  if (isSseMediaType(contentType)) {
+    const text = buffer.toString("utf8");
+    return {
+      kind: "sse",
+      events: parseSseEvents(text),
+      ...(contentType === undefined ? {} : { contentType })
+    };
+  }
 
   if (isJsonMediaType(contentType)) {
     const text = buffer.toString("utf8");
@@ -181,6 +205,49 @@ function contentTypeFromHeaders(headers: ExchangeHeaders): string | undefined {
   const value = headers["content-type"];
   if (value === undefined) return undefined;
   return Array.isArray(value) ? value[0] : value;
+}
+
+function isSseMediaType(mediaType: string | undefined): boolean {
+  if (mediaType === undefined) return false;
+  return (mediaType.split(";", 1)[0]?.trim().toLowerCase() ?? "") === "text/event-stream";
+}
+
+interface ParsedSseEvent {
+  id?: string;
+  event?: string;
+  data: string;
+  retry?: number;
+}
+
+function parseSseEvents(text: string): ParsedSseEvent[] {
+  const events: ParsedSseEvent[] = [];
+  const blocks = text.replace(/\r\n/g, "\n").split(/\n\n/);
+  for (const block of blocks) {
+    if (block.trim() === "") continue;
+    const lines = block.split("\n");
+    let id: string | undefined;
+    let event: string | undefined;
+    let retry: number | undefined;
+    const dataLines: string[] = [];
+    for (const line of lines) {
+      if (line.startsWith(":")) continue;
+      const idx = line.indexOf(":");
+      const field = idx === -1 ? line : line.slice(0, idx);
+      let value = idx === -1 ? "" : line.slice(idx + 1);
+      if (value.startsWith(" ")) value = value.slice(1);
+      if (field === "data") dataLines.push(value);
+      else if (field === "id") id = value;
+      else if (field === "event") event = value;
+      else if (field === "retry" && /^\d+$/.test(value)) retry = Number(value);
+    }
+    if (dataLines.length === 0 && id === undefined && event === undefined && retry === undefined) continue;
+    const parsed: ParsedSseEvent = { data: dataLines.join("\n") };
+    if (id !== undefined) parsed.id = id;
+    if (event !== undefined) parsed.event = event;
+    if (retry !== undefined) parsed.retry = retry;
+    events.push(parsed);
+  }
+  return events;
 }
 
 function escapeRegex(value: string): string {
@@ -374,19 +441,30 @@ export async function startProxyCapture(
 
       // Stream response to client while capturing up to limit.
       const responseChunks: Buffer[] = [];
+      let responseCapturedBytes = 0;
       let responseTotal = 0;
       let responseExceeded = false;
+      const responseIsSse = isSseMediaType(contentTypeFromHeaders(responseHeadersForCapture));
       try {
         for await (const chunk of upstreamRes as AsyncIterable<Buffer | string>) {
           const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
           clientRes.write(buf);
           responseTotal += buf.length;
           if (!responseExceeded) {
-            if (responseTotal > maxBodyBytes) {
-              responseExceeded = true;
-              responseChunks.length = 0;
-            } else {
+            const remaining = maxBodyBytes - responseCapturedBytes;
+            if (buf.length <= remaining) {
               responseChunks.push(buf);
+              responseCapturedBytes += buf.length;
+            } else {
+              responseExceeded = true;
+              // For SSE keep partial bytes (up to limit) for best-effort event parsing; otherwise drop.
+              if (responseIsSse && remaining > 0) {
+                responseChunks.push(buf.subarray(0, remaining));
+                responseCapturedBytes += remaining;
+              } else if (!responseIsSse) {
+                responseChunks.length = 0;
+                responseCapturedBytes = 0;
+              }
             }
           }
         }
@@ -396,7 +474,9 @@ export async function startProxyCapture(
         try { clientRes.destroy(); } catch { /* ignore */ }
       }
 
-      const responseBuffer = responseExceeded ? Buffer.alloc(0) : Buffer.concat(responseChunks);
+      const responseBuffer = (responseExceeded && !responseIsSse)
+        ? Buffer.alloc(0)
+        : Buffer.concat(responseChunks);
       const responseContentType = contentTypeFromHeaders(responseHeadersForCapture);
 
       const requestBody = makeBody(
@@ -406,10 +486,12 @@ export async function startProxyCapture(
       );
       const responseBody = makeBody(responseBuffer, responseContentType, responseExceeded);
       if (responseExceeded) {
+        const sse = responseBody?.kind === "sse";
         warnings.push({
           code: "BODY_OMITTED",
-          message:
-            `Proxy response body for ${upstreamUrl.toString()} exceeded maxBodyBytes (${maxBodyBytes}) and was omitted from the captured exchange. The response was still forwarded to the client.`,
+          message: sse
+            ? `Proxy SSE response for ${upstreamUrl.toString()} exceeded maxBodyBytes (${maxBodyBytes}); the response was forwarded in full but only partial events were captured.`
+            : `Proxy response body for ${upstreamUrl.toString()} exceeded maxBodyBytes (${maxBodyBytes}) and was omitted from the captured exchange. The response was still forwarded to the client.`,
           exchangeId: undefined
         });
       }
@@ -471,15 +553,112 @@ export async function startProxyCapture(
     socket.destroy();
   });
 
-  server.on("upgrade", (_req, socket) => {
-    socket.write(
-      "HTTP/1.1 501 Not Implemented\r\n" +
-        "content-type: text/plain; charset=utf-8\r\n" +
-        "connection: close\r\n" +
-        "\r\n" +
-        "WebSocket upgrade is not supported by ReproKit proxy capture."
-    );
-    socket.destroy();
+  server.on("upgrade", (clientReq: IncomingMessage, socket, head) => {
+    if (!options.captureWebSocket) {
+      socket.write(
+        "HTTP/1.1 501 Not Implemented\r\n" +
+          "content-type: text/plain; charset=utf-8\r\n" +
+          "connection: close\r\n" +
+          "\r\n" +
+          "WebSocket upgrade is not supported by ReproKit proxy capture. Enable captureWebSocket to tunnel and record metadata."
+      );
+      socket.destroy();
+      return;
+    }
+
+    void (async () => {
+      const started = Date.now();
+      const timestamp = new Date(started).toISOString();
+      try {
+        if (!clientReq.url) {
+          socket.write("HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n");
+          socket.destroy();
+          return;
+        }
+        const upstreamUrl = joinTargetUrl(target, clientReq.url);
+        const allow = options.allow ?? [];
+        const deny = options.deny ?? [];
+        const denied = findMatchingPattern(upstreamUrl.toString(), deny);
+        const allowed = allow.length === 0 ? undefined : findMatchingPattern(upstreamUrl.toString(), allow);
+        if (denied !== undefined || (allow.length > 0 && allowed === undefined)) {
+          socket.write("HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\nBlocked by ReproKit proxy capture rules.");
+          socket.destroy();
+          return;
+        }
+
+        const forward = upstreamUrl.protocol === "https:" ? httpsRequest : httpRequest;
+        const upstreamReq = forward(upstreamUrl, {
+          method: clientReq.method,
+          headers: forwardHeaders(clientReq.headers, target)
+        });
+
+        upstreamReq.on("upgrade", (upstreamRes, upstreamSocket, upstreamHead) => {
+          // Relay upstream 101 response headers.
+          let responseHead = `HTTP/1.1 ${upstreamRes.statusCode ?? 101} ${upstreamRes.statusMessage ?? "Switching Protocols"}\r\n`;
+          for (let i = 0; i < upstreamRes.rawHeaders.length; i += 2) {
+            responseHead += `${upstreamRes.rawHeaders[i]}: ${upstreamRes.rawHeaders[i + 1]}\r\n`;
+          }
+          responseHead += "\r\n";
+          socket.write(responseHead);
+          if (upstreamHead.length > 0) socket.write(upstreamHead);
+          if (head.length > 0) upstreamSocket.write(head);
+
+          upstreamSocket.pipe(socket);
+          socket.pipe(upstreamSocket);
+
+          const exchange: CapturedExchange = {
+            id: createExchangeId(),
+            timestamp,
+            source: "proxy",
+            request: {
+              method: (clientReq.method ?? "GET").toUpperCase(),
+              url: upstreamUrl.toString(),
+              headers: headerRecordFromNode(clientReq.headers, excluded)
+            },
+            response: {
+              status: upstreamRes.statusCode ?? 101,
+              headers: headerRecordFromNode(upstreamRes.headers, excluded),
+              ...(upstreamRes.statusMessage ? { statusText: upstreamRes.statusMessage } : {}),
+              body: {
+                kind: "websocket",
+                url: upstreamUrl.toString(),
+                ...(typeof upstreamRes.headers["sec-websocket-protocol"] === "string"
+                  ? { protocol: upstreamRes.headers["sec-websocket-protocol"] }
+                  : {}),
+                frames: [],
+                truncated: false
+              },
+              durationMs: Math.max(0, Date.now() - started)
+            }
+          };
+          try {
+            exchanges.push(parseExchange(exchange));
+            warnings.push(...collectImportWarnings(exchange));
+          } catch {
+            warnings.push({ code: "INVALID_BODY", message: `A proxied WebSocket exchange was not recorded.` });
+          }
+
+          const closeBoth = (): void => { try { upstreamSocket.destroy(); } catch { /* */ } try { socket.destroy(); } catch { /* */ } };
+          upstreamSocket.on("error", closeBoth);
+          socket.on("error", closeBoth);
+          upstreamSocket.on("close", () => socket.destroy());
+          socket.on("close", () => upstreamSocket.destroy());
+        });
+
+        upstreamReq.on("response", (res) => {
+          // Upstream rejected upgrade.
+          socket.write(`HTTP/1.1 ${res.statusCode ?? 502} ${res.statusMessage ?? "Bad Gateway"}\r\nconnection: close\r\n\r\n`);
+          socket.destroy();
+        });
+        upstreamReq.on("error", () => {
+          socket.write("HTTP/1.1 502 Bad Gateway\r\nconnection: close\r\n\r\n");
+          socket.destroy();
+        });
+        upstreamReq.end();
+      } catch {
+        try { socket.destroy(); } catch { /* */ }
+      }
+    })();
   });
 
   await new Promise<void>((resolveListen, rejectListen) => {

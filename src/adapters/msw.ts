@@ -42,6 +42,16 @@ function responseExpr(exchange: CapturedExchange): string {
         `const body = Uint8Array.from(Buffer.from(${JSON.stringify(body.base64)}, "base64"));`,
         `return new HttpResponse(body, ${init});`
       ].join("\n    ");
+    case "sse":
+      return [
+        `// SSE body (${body.events.length} event(s)${body.truncated ? ", truncated" : ""}).`,
+        `return new HttpResponse(${JSON.stringify(body.events.map((e) => e.data).join("\n"))}, ${init});`
+      ].join("\n    ");
+    case "websocket":
+      return [
+        `// WebSocket handshake capture (${body.frames.length} frame(s)); MSW cannot replay WebSocket frames.`,
+        `return new HttpResponse(null, ${init});`
+      ].join("\n    ");
     case "omitted":
       return [
         `// Body was omitted in the fixture (${body.reason}).`,

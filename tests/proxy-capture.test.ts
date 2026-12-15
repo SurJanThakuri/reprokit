@@ -196,6 +196,62 @@ describe("proxy capture", () => {
     expect(raw).toContain("CONNECT tunneling is not supported");
   });
 
+  it("captures SSE responses as bounded parsed events", async () => {
+    const upstream = await startUpstream((_req, res) => {
+      res.statusCode = 200;
+      res.setHeader("content-type", "text/event-stream");
+      res.write("event: hello\n");
+      res.write("id: 1\n");
+      res.write('data: {"msg":"hi"}\n\n');
+      res.write("data: second\n\n");
+      res.end();
+    });
+    cleanups.push(upstream.close);
+
+    const proxy = await startProxyCapture({ target: upstream.url, port: 0 });
+    cleanups.push(proxy.stop);
+
+    const response = await fetch(`${proxy.url}/events`);
+    const text = await response.text();
+    expect(response.status).toBe(200);
+    expect(text).toContain("data: second");
+
+    const exchange = proxy.exchanges()[0]!;
+    expect(exchange.response.body).toMatchObject({
+      kind: "sse",
+      contentType: "text/event-stream"
+    });
+    const body = exchange.response.body as { kind: "sse"; events: Array<{ event?: string; id?: string; data: string }>; truncated?: boolean };
+    expect(body.truncated).not.toBe(true);
+    expect(body.events[0]).toMatchObject({ event: "hello", id: "1", data: '{"msg":"hi"}' });
+    expect(body.events[1]).toMatchObject({ data: "second" });
+  });
+
+  it("marks oversized SSE captures as truncated but preserves parsed partial events", async () => {
+    const upstream = await startUpstream((_req, res) => {
+      res.statusCode = 200;
+      res.setHeader("content-type", "text/event-stream");
+      res.write("data: first\n\n");
+      res.write("data: " + "x".repeat(200) + "\n\n");
+      res.end();
+    });
+    cleanups.push(upstream.close);
+
+    const proxy = await startProxyCapture({ target: upstream.url, port: 0, maxBodyBytes: 32 });
+    cleanups.push(proxy.stop);
+
+    const response = await fetch(`${proxy.url}/events`);
+    const text = await response.text();
+    expect(response.status).toBe(200);
+    expect(text).toContain("x".repeat(200));
+
+    const exchange = proxy.exchanges()[0]!;
+    expect(exchange.response.body).toMatchObject({ kind: "sse", truncated: true });
+    const body = exchange.response.body as { kind: "sse"; events: Array<{ data: string }>; truncated?: boolean };
+    expect(body.events.length).toBeGreaterThanOrEqual(1);
+    expect(proxy.warnings().some((w) => w.code === "BODY_OMITTED")).toBe(true);
+  });
+
   it("returns 502 and records a warning when upstream is unreachable", async () => {
     const deadServer = createServer();
     await new Promise<void>((resolve) => deadServer.listen(0, "127.0.0.1", resolve));

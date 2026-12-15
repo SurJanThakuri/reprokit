@@ -14,7 +14,11 @@ export type {
   JsonValue,
   OmittedBody,
   OmittedBodyReason,
-  TextBody
+  SseBody,
+  SseEvent,
+  TextBody,
+  WebSocketBody,
+  WebSocketFrame
 } from "./exchange.js";
 export type {
   CaptureImportResult,

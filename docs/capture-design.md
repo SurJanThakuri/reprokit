@@ -39,3 +39,5 @@ The proxy never forwards a truncated body and never buffers an oversized body fo
 - MITM TLS interception.
 - Transparent capture without explicit proxy configuration.
 - Claiming captured streams are safe to share without review.
+
+

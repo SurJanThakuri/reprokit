@@ -156,5 +156,9 @@ export {
   type SanitizationAction,
   type SanitizationReport,
   type SanitizationResult,
-  type TextBody
+  type SseBody,
+  type SseEvent,
+  type TextBody,
+  type WebSocketBody,
+  type WebSocketFrame
 } from "./types/index.js";

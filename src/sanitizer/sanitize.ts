@@ -633,6 +633,59 @@ function sanitizeBody(
         );
       }
       return body;
+    case "sse": {
+      let changed = false;
+      const events = body.events.map((event, index) => {
+        const dataPath = `${path}.events[${index}].data`;
+        const trimmed = event.data.trimStart();
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+          try {
+            const parsed = JSON.parse(event.data) as unknown;
+            const sanitized = walkValue(parsed as JsonValue, ctx, `${dataPath}`) as JsonValue;
+            const next = JSON.stringify(sanitized);
+            if (next !== event.data) {
+              changed = true;
+              return { ...event, data: next };
+            }
+            return event;
+          } catch {
+            // fall through to text checks
+          }
+        }
+        if (containsEmail(event.data) || containsPhone(event.data) || containsCredential(event.data)) {
+          reviewStringValue(event.data, dataPath, ctx);
+        }
+        return event;
+      });
+      return changed ? { ...body, events } : body;
+    }
+    case "websocket": {
+      let changed = false;
+      const frames = body.frames.map((frame, index) => {
+        if (frame.data === undefined) return frame;
+        const framePath = `${path}.frames[${index}].data`;
+        const trimmed = frame.data.trimStart();
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+          try {
+            const parsed = JSON.parse(frame.data) as unknown;
+            const sanitized = walkValue(parsed as JsonValue, ctx, framePath) as JsonValue;
+            const next = JSON.stringify(sanitized);
+            if (next !== frame.data) {
+              changed = true;
+              return { ...frame, data: next };
+            }
+            return frame;
+          } catch {
+            // fall through
+          }
+        }
+        if (containsEmail(frame.data) || containsPhone(frame.data) || containsCredential(frame.data)) {
+          reviewStringValue(frame.data, framePath, ctx);
+        }
+        return frame;
+      });
+      return changed ? { ...body, frames } : body;
+    }
     case "binary":
     case "omitted":
       return body;
