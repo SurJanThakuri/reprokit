@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project aims to
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-15
+
+### Added
+
+- **SSE capture (real, bounded):** proxy captures `text/event-stream` responses as `sse` fixture bodies (parsed events: `id`/`event`/`data`/`retry`). Responses are forwarded in full; on `maxBodyBytes` overflow capture keeps partial parsed events, marks `truncated: true`, and emits a warning.
+- **WebSocket opt-in tunnel (safe default unchanged):** upgrades are still rejected with `501` by default. New `captureWebSocket` proxy option tunnels the upgraded connection and records handshake metadata as a `websocket` body (no frame parsing yet).
+- Proxy URL `allow`/`deny` rules (config/API): non-matching/denied requests return `403`, are not forwarded, and emit a warning.
+- Compare JSON output now includes `summary` (`total`/`different`/`same`) in addition to `match`; human output includes match/count labels and a reorder tip.
+- New body kinds exported in schema/types/adapters: `sse` and `websocket` (sanitizer walks JSON SSE event data; generators emit safe placeholders).
+- Docs/examples/maintenance: `docs/capture-design.md`, proxy demo example, Dependabot config, release/roadmap docs refreshed.
+
+### Security
+
+- WebSocket upgrades remain rejected by default; opt-in tunnel is explicit. SSE capture is bounded (no unbounded buffering) and never forwards truncated bodies.
+
 ## [0.1.1] - 2026-12-15
 
 ### Added
