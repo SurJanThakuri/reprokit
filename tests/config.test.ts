@@ -93,7 +93,9 @@ describe("configuration", () => {
       host: DEFAULT_PROXY_HOST,
       port: DEFAULT_PROXY_PORT,
       target: "http://localhost:3000",
-      excludes: []
+      excludes: [],
+      allow: [],
+      deny: []
     });
     expect(config.limits.maxImportBytes).toBe(1024);
     expect(config.limits.maxExchangesPerImport).toBe(

@@ -1,25 +1,24 @@
 ﻿# Roadmap / backlog
 
-Status after `v0.1.0`: core capture/sanitize/reproduce flow is shipped (`reprokit-fixtures`, `reprokit` CLI). The items below are backlog, not commitments.
+Status after `v0.1.1`: core capture/sanitize/reproduce flow is shipped (`reprokit-fixtures`, `reprokit` CLI). The items below are backlog, not commitments.
 
 ## P0 — correctness / safety
 
-- **Proxy request-body policy redesign.** Oversized request bodies are currently rejected with `413` (safe: no truncation, no unbounded buffering). Decide and implement a bounded streaming mode that can forward while still recording an omitted/redacted body marker.
-- **HAR/proxy edge-path coverage.** Raise branch coverage for `src/capture/har/importer.ts` and `src/capture/proxy/proxy.ts` (redirects, malformed entries, aborts, header edge cases).
+- **HAR/proxy edge-path coverage.** Keep raising branch coverage for `src/capture/har/importer.ts` and `src/capture/proxy/proxy.ts` (redirects, malformed entries, aborts, header edge cases).
 - **Sanitizer confidence.** Add opt-in detectors for common token formats (JWT, bearer-like blobs) with conservative review output; keep false-positive risk explicit.
 
 ## P1 — product
 
-- **Compare ergonomics.** Decide whether `--match id|request` should be more discoverable/default in some flows; keep index mode for positional diffs. Improve diff output for large fixtures.
-- **Proxy capture scope.** Evaluate CONNECT tunneling, WebSocket, and SSE. If unsupported, keep failing clearly; if supported, define redaction/size limits first.
-- **Capture filters.** URL/method/header exclusion rules for proxy capture (allowlist/denylist) to reduce accidental sensitive capture.
+- **WebSocket/SSE capture.** Design documented in `docs/capture-design.md`. Implement only with explicit limits, redaction, and a separate fixture model.
+- **Proxy rules.** Extend URL allow/deny rules with method/header filters and capture-only (forward but do not record) mode.
+- **Compare ergonomics.** Improve diff output for very large fixture sets and add machine-readable diff consumers.
 - **Fixture metadata.** Optional labels/tags and stable ordering controls for review workflows.
 
 ## P2 — developer experience
 
-- **CLI JSON/report output.** Machine-readable report mode for sanitize/compare/import.
-- **More adapters/examples.** Playwright/MSW examples against a small real app fixture set; keep examples synthetic.
-- **Docs.** Threat-model examples, “what sanitization does not guarantee”, and a release troubleshooting guide.
+- **CLI JSON/report output.** Machine-readable report mode for sanitize/import.
+- **More examples.** Small app fixtures and replay walkthroughs; keep examples synthetic.
+- **Docs site.** Publish docs and threat-model examples.
 
 ## Non-goals (for now)
 

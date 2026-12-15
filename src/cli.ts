@@ -556,10 +556,15 @@ program
     }
 
     const same = results.every((r) => r.same);
+    const different = results.filter((r) => !r.same).length;
     if (options.json) {
-      console.log(JSON.stringify({ same, match, results }, null, 2));
+      console.log(JSON.stringify({
+        same,
+        match,
+        summary: { total: results.length, different, same: results.length - different },
+        results
+      }, null, 2));
     } else {
-      const different = results.filter((r) => !r.same).length;
       if (same) {
         console.log(`No differences (${results.length} exchange(s) compared, match=${match}).`);
       } else {

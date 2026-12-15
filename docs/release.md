@@ -1,4 +1,4 @@
-# Release checklist
+﻿# Release checklist
 
 `reprokit-fixtures` publishes from a version tag via GitHub Actions trusted
 publishing (OIDC). No long-lived npm token is required.
@@ -7,7 +7,8 @@ publishing (OIDC). No long-lived npm token is required.
 
 - [ ] Confirm the name/version: `npm view reprokit-fixtures version`
 - [ ] Bump `version` in `package.json` (pre-1.0: expect breaking changes in minors)
-- [ ] Update `CHANGELOG.md` with the release date
+- [ ] Update `CHANGELOG.md` with the release date and user-visible changes
+- [ ] Update README status/version line if needed
 - [ ] Make sure `package.json` is publishable (no `"private": true`)
 
 ## 2. Verify locally
@@ -28,7 +29,7 @@ checks the shipped files, the `reprokit` command, and the library entry point.
 ## 3. Publish
 
 - [ ] Confirm npm Trusted Publisher is configured for `SurJanThakuri/reprokit`,
-      workflow `release.yml` (npm → package settings → Trusted Publisher)
+      workflow `release.yml` (npm package settings -> Trusted Publisher)
 - [ ] Commit and push `main`
 - [ ] Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`
 - [ ] The `Release` workflow verifies the tag matches `package.json`, runs the
@@ -49,6 +50,6 @@ is ready to ship.
 
 - Sanitization is heuristic: review exports before sharing them, and treat the
   absence of a warning as inconclusive (`SECURITY.md`).
-- The proxy is loopback-only, has no authentication, and rejects oversized
-  request bodies with `413` instead of forwarding them.
-- No `CONNECT` tunneling or WebSocket/SSE capture yet.
+- The proxy is loopback-only and has no authentication. Oversized bodies are
+  omitted from capture but forwarded in full (never truncated).
+- No `CONNECT` tunneling or WebSocket/SSE capture; those upgrades are rejected.

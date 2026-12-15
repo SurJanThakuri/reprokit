@@ -337,6 +337,33 @@ describe("proxy capture", () => {
     expect(proxy.warnings().some((warning) => warning.code === "BODY_OMITTED")).toBe(true);
   });
 
+  it("enforces allow and deny URL rules", async () => {
+    let hit = 0;
+    const upstream = await startUpstream((_req, res) => {
+      hit += 1;
+      res.end("ok");
+    });
+    cleanups.push(upstream.close);
+
+    const proxy = await startProxyCapture({
+      target: upstream.url,
+      port: 0,
+      deny: ["*/secret*"],
+      allow: ["*/allowed*"]
+    });
+    cleanups.push(proxy.stop);
+
+    const denied = await fetch(`${proxy.url}/secret`);
+    expect(denied.status).toBe(403);
+    const notAllowed = await fetch(`${proxy.url}/other`);
+    expect(notAllowed.status).toBe(403);
+    const allowed = await fetch(`${proxy.url}/allowed/path`);
+    expect(allowed.status).toBe(200);
+    expect(hit).toBe(1);
+    expect(proxy.warnings().some((w) => w.message.includes("deny rule"))).toBe(true);
+    expect(proxy.warnings().some((w) => w.message.includes("did not match an allow rule"))).toBe(true);
+  });
+
   it("captures binary response bodies", async () => {
     const bytes = Buffer.from([0xde, 0xad, 0xbe, 0xef]);
     const upstream = await startUpstream((_req, res) => {

@@ -30,6 +30,10 @@ export interface ProxyConfigInput {
   port?: number | undefined;
   target: string;
   excludes?: string[] | undefined;
+  /** URL patterns to allow. If set, only matching request URLs are proxied. */
+  allow?: string[] | undefined;
+  /** URL patterns to deny. Matching request URLs are rejected with 403. */
+  deny?: string[] | undefined;
 }
 
 export interface CaptureConfigInput {
@@ -63,6 +67,8 @@ export interface ResolvedProxyConfig {
   port: number;
   target: string;
   excludes: string[];
+  allow: string[];
+  deny: string[];
 }
 
 export interface ResolvedCaptureConfig {
@@ -138,7 +144,9 @@ const proxySchema = z
     host: z.string().min(1).max(255).default(DEFAULT_PROXY_HOST),
     port: z.number().int().min(1).max(65535).default(DEFAULT_PROXY_PORT),
     target: httpTargetSchema,
-    excludes: z.array(z.string().min(1)).default(() => [])
+    excludes: z.array(z.string().min(1)).default(() => []),
+    allow: z.array(z.string().min(1)).default(() => []),
+    deny: z.array(z.string().min(1)).default(() => [])
   })
   .strict();
 

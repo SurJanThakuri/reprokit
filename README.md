@@ -102,7 +102,7 @@ const exchanges = proxy.exchanges();
 await proxy.stop();
 ```
 
-The proxy requires an explicit target, binds to loopback by default, excludes sensitive headers from persisted captures, and omits bodies above the configured size limit instead of silently truncating them. Oversized bodies are omitted from capture (recorded as an omitted/size-limit marker) but the full request/response is still forwarded; ReproKit never forwards a truncated body.
+The proxy requires an explicit target, binds to loopback by default, excludes sensitive headers from persisted captures, and omits bodies above the configured size limit instead of silently truncating them. Oversized bodies are omitted from capture (recorded as an omitted/size-limit marker) but the full request/response is still forwarded; ReproKit never forwards a truncated body. `allow`/`deny` URL rules can restrict which requests are proxied. CONNECT and WebSocket upgrades are rejected with `501`; see `docs/capture-design.md` for the streaming-capture design.
 
 ## Programmatic API
 

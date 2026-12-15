@@ -1,10 +1,20 @@
-# Examples
+﻿# Examples
 
 | File | Purpose |
 | --- | --- |
 | `sample-response.json` | Fake API response used as sanitizer input. Contains no real data. |
 | `sample-response.sanitized.json` | Generated output of `yarn examples:build`. Do not hand-edit. |
+| `proxy-demo.mjs` | Local proxy capture demo (run after `yarn build`). |
 | `ci-replay.yml` | Template GitHub Actions workflow that sanitizes fixtures and replays them in CI. |
+
+## Proxy demo
+
+```bash
+yarn build
+node examples/proxy-demo.mjs
+```
+
+Starts a local upstream and proxy, makes one synthetic request, and prints the captured exchange.
 
 ## Regenerating the sanitized sample
 

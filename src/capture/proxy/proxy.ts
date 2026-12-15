@@ -22,6 +22,10 @@ export interface ProxyCaptureOptions {
   maxBodyBytes?: number;
   /** Header names to exclude from persisted captures (case-insensitive). */
   excludeHeaders?: readonly string[];
+  /** If non-empty, only matching request URLs are proxied. */
+  allow?: readonly string[];
+  /** Matching request URLs are rejected with 403 and not forwarded. */
+  deny?: readonly string[];
 }
 
 export interface ProxyCaptureSession {
@@ -179,6 +183,19 @@ function contentTypeFromHeaders(headers: ExchangeHeaders): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
+function escapeRegex(value: string): string {
+  return value.replace(/[|\\{}()[\]^$+?.]/g, "\\$&").replace(/\*/g, ".*");
+}
+
+function matchesUrlPattern(url: string, pattern: string): boolean {
+  const regex = new RegExp(`^${escapeRegex(pattern)}$`, "i");
+  return regex.test(url) || regex.test(new URL(url).pathname);
+}
+
+function findMatchingPattern(url: string, patterns: readonly string[]): string | undefined {
+  return patterns.find((pattern) => matchesUrlPattern(url, pattern));
+}
+
 
 function createExchangeId(): string {
   return `rk_${randomBytes(12).toString("hex")}`;
@@ -259,6 +276,22 @@ export async function startProxyCapture(
       }
 
       const upstreamUrl = joinTargetUrl(target, clientReq.url);
+      const allow = options.allow ?? [];
+      const deny = options.deny ?? [];
+      const denied = findMatchingPattern(upstreamUrl.toString(), deny);
+      const allowed = allow.length === 0 ? undefined : findMatchingPattern(upstreamUrl.toString(), allow);
+      if (denied !== undefined || (allow.length > 0 && allowed === undefined)) {
+        clientRes.statusCode = 403;
+        clientRes.setHeader("content-type", "text/plain; charset=utf-8");
+        clientRes.end("Request blocked by ReproKit proxy capture rules.");
+        warnings.push({
+          code: "INVALID_BODY",
+          message: denied
+            ? `Proxy request blocked by deny rule "${denied}": ${upstreamUrl.toString()}`
+            : `Proxy request blocked because it did not match an allow rule: ${upstreamUrl.toString()}`
+        });
+        return;
+      }
       const requestHeadersForCapture = headerRecordFromNode(clientReq.headers, excluded);
       const requestContentType = contentTypeFromHeaders(requestHeadersForCapture);
 
