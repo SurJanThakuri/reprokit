@@ -80,7 +80,7 @@ const exchanges = proxy.exchanges();
 await proxy.stop();
 ```
 
-The proxy requires an explicit target, binds to loopback by default, excludes sensitive headers from persisted captures, and omits bodies above the configured size limit instead of silently truncating them.
+The proxy requires an explicit target, binds to loopback by default, excludes sensitive headers from persisted captures, and omits bodies above the configured size limit instead of silently truncating them. Oversized **response** bodies are omitted from capture but still forwarded. Oversized **request** bodies are rejected with `413` (not forwarded) to avoid forwarding a truncated body or buffering without a bound.
 
 ## Programmatic API
 
@@ -234,8 +234,8 @@ node ./dist/cli.js sanitize ./fixtures/normalized.json
 - `init` creates `reprokit.config.json` and never overwrites an existing config.
 - `import` normalizes JSON fixtures or HAR recordings into a validated ReproKit fixture envelope.
 - `fixtures` lists/filter exchanges (`--method`, `--url`, `--status`, `--source`, `--json`).
-- `compare` reports structural differences (exit code 1 when different; `--ignore` accepts comma-separated paths).
-- `sanitize` writes atomically, refuses to overwrite its input, honors config limits and rules, and requires a secret in deterministic mode. Fixture inputs are sanitized with header/cookie/query rules and written as a validated fixture envelope; other JSON uses the generic field pipeline.
+- `compare` reports structural differences (exit code 1 when different; `--ignore` accepts comma-separated paths; `--match index|id|request` controls pairing, default `index`).
+- `sanitize` writes atomically, refuses to overwrite its input, honors config limits and rules, and requires a secret in deterministic mode. Fixture inputs are sanitized with header/cookie/query rules and written as a validated fixture envelope. HAR inputs are imported and sanitized through the exchange-aware pipeline, then written as a validated fixture envelope. Other JSON uses the generic field pipeline.
 
 ## Security model
 

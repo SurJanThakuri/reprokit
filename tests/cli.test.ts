@@ -283,6 +283,90 @@ describe("CLI", () => {
     expect(result.stdout).not.toContain("https://api.example.test/a");
   });
 
+  it("sanitizes HAR input through the exchange-aware pipeline", async () => {
+    await writeFile(
+      join(directory, "recording.har"),
+      JSON.stringify({
+        log: {
+          version: "1.2",
+          entries: [
+            {
+              startedDateTime: "2026-01-02T03:04:05.000Z",
+              request: {
+                method: "POST",
+                url: "https://api.example.test/login?token=SECRET_TOKEN&ok=1",
+                headers: [
+                  { name: "Authorization", value: "Bearer SECRET_TOKEN" },
+                  { name: "Cookie", value: "sid=SECRET_TOKEN" },
+                  { name: "Content-Type", value: "application/json" }
+                ],
+                postData: { mimeType: "application/json", text: "{\"email\":\"alice@example.com\",\"password\":\"SECRET_TOKEN\"}" }
+              },
+              response: {
+                status: 200,
+                headers: [{ name: "Content-Type", value: "application/json" }],
+                content: { mimeType: "application/json", text: "{\"session\":\"SECRET_TOKEN\",\"ok\":true}" }
+              }
+            }
+          ]
+        }
+      }),
+      "utf8"
+    );
+
+    const result = runCli(["sanitize", "recording.har"], directory, "cli-secret");
+    expect(result.status).toBe(0);
+
+    const raw = await readFile(join(directory, "recording.sanitized.json"), "utf8");
+    expect(raw).not.toContain("SECRET_TOKEN");
+    expect(raw).not.toContain("alice@example.com");
+    const output = JSON.parse(raw) as {
+      format: string;
+      exchanges: Array<{
+        request: { url: string; headers: Record<string, string>; body: { kind: string; value: Record<string, unknown> } };
+        response: { body: { kind: string; value: Record<string, unknown> } };
+      }>;
+    };
+    expect(output.format).toBe("reprokit.fixtures");
+    expect(output.exchanges[0]!.request.headers["authorization"]).toBe("[REDACTED]");
+    expect(output.exchanges[0]!.request.headers["cookie"]).not.toContain("SECRET_TOKEN");
+    expect(output.exchanges[0]!.request.url).not.toContain("SECRET_TOKEN");
+    expect(output.exchanges[0]!.request.url).toContain("ok=1");
+  });
+
+  it("fails safely for malformed HAR input during sanitize", async () => {
+    await writeFile(
+      join(directory, "bad.har"),
+      JSON.stringify({ log: { version: "1.2", entries: [{ nope: true }] } }),
+      "utf8"
+    );
+
+    const result = runCli(["sanitize", "bad.har"], directory, "cli-secret");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Error");
+  });
+
+  it("compares fixtures by id when --match id is used", async () => {
+    const a = {
+      format: "reprokit.fixtures",
+      version: 1,
+      exchanges: [
+        { id: "rk_0123456789abcdef01234567", timestamp: "2026-01-02T03:04:05.000Z", source: "json", request: { method: "GET", url: "https://api.example.test/a", headers: {} }, response: { status: 200, headers: {} } },
+        { id: "rk_0123456789abcdef01234568", timestamp: "2026-01-02T03:04:06.000Z", source: "json", request: { method: "GET", url: "https://api.example.test/b", headers: {} }, response: { status: 200, headers: {} } }
+      ]
+    };
+    const b = { ...a, exchanges: [a.exchanges[1], a.exchanges[0]] };
+    await writeFile(join(directory, "a.json"), JSON.stringify(a), "utf8");
+    await writeFile(join(directory, "b.json"), JSON.stringify(b), "utf8");
+
+    const byIndex = runCli(["compare", "a.json", "b.json"], directory);
+    expect(byIndex.status).toBe(1);
+
+    const byId = runCli(["compare", "a.json", "b.json", "--match", "id"], directory);
+    expect(byId.status).toBe(0);
+    expect(byId.stdout).toContain("No differences");
+  });
+
   it("compares fixtures and exits non-zero on differences", async () => {
     const base = {
       format: "reprokit.fixtures",

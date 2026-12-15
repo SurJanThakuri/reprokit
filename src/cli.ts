@@ -313,7 +313,24 @@ program
       let report: ReturnType<typeof sanitize>["report"];
       let importWarnings: { message: string }[] = [];
 
-      if (looksLikeFixture(parsed)) {
+      if (looksLikeHar(parsed)) {
+        const exchangeOptions: SanitizeExchangeOptions = {
+          ...sanitizeOptions,
+          headers: config.sanitization.headers,
+          query: config.sanitization.query,
+          cookies: config.sanitization.cookies
+        };
+        const imported = importHarValue(parsed, {
+          maxExchanges: config.limits.maxExchangesPerImport,
+          maxBodyBytes: config.limits.maxBodyBytes
+        });
+        importWarnings = imported.warnings;
+
+        const result = sanitizeExchanges(imported.exchanges, exchangeOptions);
+        report = result.report;
+        const file = createFixtureFile(result.data as CapturedExchange[]);
+        serialized = `${JSON.stringify(file, null, 2)}\n`;
+      } else if (looksLikeFixture(parsed)) {
         const exchangeOptions: SanitizeExchangeOptions = {
           ...sanitizeOptions,
           headers: config.sanitization.headers,
@@ -337,15 +354,18 @@ program
         );
         serialized = `${JSON.stringify(file, null, 2)}\n`;
       } else {
+        // Never silently treat an unrecognized structured capture format as
+        // generic JSON. Only plain JSON values (not fixtures/HAR) go here.
         const result = sanitize(parsed, sanitizeOptions);
         report = result.report;
         serialized = `${JSON.stringify(result.data, null, 2)}\n`;
       }
 
+      const ext = extname(source).toLowerCase();
       const output = resolve(
         options.output ??
-          (extname(source).toLowerCase() === ".json"
-            ? source.slice(0, -5) + ".sanitized.json"
+          ((ext === ".json" || ext === ".har")
+            ? source.slice(0, -ext.length) + ".sanitized.json"
             : `${source}.sanitized.json`)
       );
 
@@ -460,8 +480,9 @@ program
   .description("Compare two fixture/JSON/HAR files and report differences.")
   .option("-c, --config <path>", "Configuration file path")
   .option("--ignore <paths>", "Comma-separated dot paths to ignore")
+  .option("--match <mode>", "How to pair exchanges: index (default), id, or request")
   .option("--json", "Print machine-readable JSON")
-  .action(async (expectedInput: string, actualInput: string, options: { config?: string; ignore?: string; json?: boolean }) => {
+  .action(async (expectedInput: string, actualInput: string, options: { config?: string; ignore?: string; match?: string; json?: boolean }) => {
     const config = await loadConfig(options.config);
     const expected = (await importAnyFile(resolve(expectedInput), config)).exchanges;
     const actual = (await importAnyFile(resolve(actualInput), config)).exchanges;
@@ -469,28 +490,69 @@ program
     const ignorePaths = options.ignore
       ? options.ignore.split(",").map((v) => v.trim()).filter((v) => v.length > 0)
       : undefined;
+    const match = options.match ?? "index";
+    if (match !== "index" && match !== "id" && match !== "request") {
+      throw new ConfigurationError(`Invalid --match value: ${match}. Use index, id, or request.`);
+    }
 
-    const max = Math.max(expected.length, actual.length);
-    const results: Array<{ index: number; same: boolean; differences: ReturnType<typeof compareExchanges>["differences"] }> = [];
+    type CompareResult = { index: number; same: boolean; differences: ReturnType<typeof compareExchanges>["differences"]; expectedId?: string; actualId?: string };
+    const results: CompareResult[] = [];
 
-    for (let index = 0; index < max; index += 1) {
-      const left = expected[index];
-      const right = actual[index];
+    const pair = (index: number, left: CapturedExchange | undefined, right: CapturedExchange | undefined): void => {
       if (!left || !right) {
         results.push({
           index,
           same: false,
+          ...(left?.id ? { expectedId: left.id } : {}),
+          ...(right?.id ? { actualId: right.id } : {}),
           differences: [{
             path: "$",
-            kind: "changed",
-            expected: left ? left.id : undefined,
-            actual: right ? right.id : undefined
+            kind: left ? "removed" : "added",
+            ...(left ? { expected: left.id } : {}),
+            ...(right ? { actual: right.id } : {})
           }]
         });
-        continue;
+        return;
       }
       const compared = compareExchanges(left, right, ignorePaths ? { ignorePaths } : {});
-      results.push({ index, same: compared.same, differences: compared.differences });
+      results.push({
+        index,
+        same: compared.same,
+        expectedId: left.id,
+        actualId: right.id,
+        differences: compared.differences
+      });
+    };
+
+    if (match === "index") {
+      const max = Math.max(expected.length, actual.length);
+      for (let index = 0; index < max; index += 1) {
+        pair(index, expected[index], actual[index]);
+      }
+    } else {
+      const keyOf = (exchange: CapturedExchange): string =>
+        match === "id"
+          ? exchange.id
+          : `${exchange.request.method} ${exchange.request.url}`;
+      const remaining = new Map<string, CapturedExchange[]>();
+      for (const exchange of actual) {
+        const key = keyOf(exchange);
+        const list = remaining.get(key) ?? [];
+        list.push(exchange);
+        remaining.set(key, list);
+      }
+      let index = 0;
+      for (const left of expected) {
+        const key = keyOf(left);
+        const list = remaining.get(key);
+        const right = list && list.length > 0 ? list.shift() : undefined;
+        pair(index++, left, right);
+      }
+      for (const list of remaining.values()) {
+        for (const right of list) {
+          pair(index++, undefined, right);
+        }
+      }
     }
 
     const same = results.every((r) => r.same);

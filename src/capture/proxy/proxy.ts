@@ -297,10 +297,14 @@ export async function startProxyCapture(
         upstreamReq.on("response", resolvePromise);
         upstreamReq.on("error", rejectPromise);
       });
+      // Prevent unhandled rejections if we intentionally abort the upstream request.
+      void upstreamPromise.catch(() => undefined);
 
       if (requestBodyRead.exceeded) {
         // We drained the full request but did not keep it. Forwarding the original
         // bytes is not possible after draining; fail clearly rather than sending a truncated body.
+        // Security policy: reject oversized requests rather than forwarding a
+        // truncated/partially-captured body or buffering without a bound.
         upstreamReq.destroy();
         clientRes.statusCode = 413;
         clientRes.setHeader("content-type", "text/plain; charset=utf-8");

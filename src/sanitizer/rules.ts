@@ -83,6 +83,12 @@ export function inferQueryAction(name: string): SanitizationAction | undefined {
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_IN_TEXT_PATTERN = /[^\s@]+@[^\s@]+\.[^\s@]+/;
+// Conservative phone match: optional +, separators, at least 10 digits total.
+const PHONE_PATTERN = /(?<!\w)(?:\+?\d[\d\s().-]{8,}\d)(?!\w)/;
+const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9\-._~+/]+=*/i;
+// Common API key/token prefixes; keep specific to avoid normal words.
+const API_KEY_PATTERN =
+  /\b(?:sk_(?:live|test)_[A-Za-z0-9]{8,}|pk_(?:live|test)_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{8,}|AIza[0-9A-Za-z\-_]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{12,})\b/;
 
 /** Detect a whole-string email value for manual-review reporting. */
 export function looksLikeEmail(value: string): boolean {
@@ -92,4 +98,15 @@ export function looksLikeEmail(value: string): boolean {
 /** Detect an email-like value embedded in free text. */
 export function containsEmail(value: string): boolean {
   return EMAIL_IN_TEXT_PATTERN.test(value);
+}
+
+export function containsPhone(value: string): boolean {
+  const match = PHONE_PATTERN.exec(value);
+  if (!match) return false;
+  const digits = match[0].replace(/\D/g, "");
+  return digits.length >= 10 && digits.length <= 15;
+}
+
+export function containsCredential(value: string): boolean {
+  return BEARER_PATTERN.test(value) || API_KEY_PATTERN.test(value);
 }

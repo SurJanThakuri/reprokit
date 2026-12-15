@@ -64,7 +64,7 @@ All expected failures extend `ReproKitError`. Validation failures additionally e
 
 ## Proxy safety requirements
 
-The proxy uses an explicit upstream target and binds to loopback by default. It rejects non-loopback binds and targets with embedded credentials. Authorization/cookie/proxy-authorization and configured excluded headers are not persisted in captured exchanges. Oversized bodies are omitted from capture; request bodies over the limit are rejected with 413 rather than forwarded truncated. CONNECT tunneling is not supported. Streaming/WebSocket support is limited; unsupported cases should fail clearly rather than silently corrupt captures.
+The proxy uses an explicit upstream target and binds to loopback by default. It rejects non-loopback binds and targets with embedded credentials. Authorization/cookie/proxy-authorization and configured excluded headers are not persisted in captured exchanges. Oversized response bodies are omitted from capture but the response is still forwarded. Oversized request bodies are rejected with `413` and not forwarded (documented safety policy: avoids truncated forwarding and unbounded buffering). CONNECT tunneling is not supported. Streaming/WebSocket support is limited; unsupported cases should fail clearly rather than silently corrupt captures.
 
 ## Deterministic identifiers
 

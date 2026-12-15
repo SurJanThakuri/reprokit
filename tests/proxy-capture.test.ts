@@ -111,6 +111,57 @@ describe("proxy capture", () => {
     });
   });
 
+  it("rejects oversized request bodies with 413 to avoid truncated forwarding", async () => {
+    let received = "";
+    const upstream = await startUpstream(async (req, res) => {
+      received = await readBody(req);
+      res.statusCode = 200;
+      res.end("ok");
+    });
+    cleanups.push(upstream.close);
+
+    const proxy = await startProxyCapture({ target: upstream.url, port: 0, maxBodyBytes: 8 });
+    cleanups.push(proxy.stop);
+
+    const response = await fetch(`${proxy.url}/big`, {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: "0123456789"
+    });
+
+    expect(response.status).toBe(413);
+    expect(received).toBe(""); // not forwarded
+    expect(proxy.warnings().some((warning) => warning.code === "BODY_OMITTED")).toBe(true);
+  });
+
+  it("captures request bodies at exactly the configured limit", async () => {
+    let received = "";
+    const upstream = await startUpstream(async (req, res) => {
+      received = await readBody(req);
+      res.statusCode = 200;
+      res.end("ok");
+    });
+    cleanups.push(upstream.close);
+
+    const proxy = await startProxyCapture({ target: upstream.url, port: 0, maxBodyBytes: 5 });
+    cleanups.push(proxy.stop);
+
+    const response = await fetch(`${proxy.url}/ok`, {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: "12345"
+    });
+
+    expect(response.status).toBe(200);
+    expect(received).toBe("12345");
+    const exchange = proxy.exchanges()[0]!;
+    expect(exchange.request.body).toEqual({
+      kind: "text",
+      text: "12345",
+      contentType: "text/plain"
+    });
+  });
+
   it("omits oversized response bodies from capture but still forwards them", async () => {
     const body = "x".repeat(2048);
     const upstream = await startUpstream((_, res) => {

@@ -145,4 +145,41 @@ describe("sanitize", () => {
     expect(result.data.contact).toBe("person@example.com");
     expect(result.report.warnings.join(" ")).toContain("heuristic");
   });
+
+  it("reports embedded sensitive patterns in string values for manual review", () => {
+    const result = sanitize(
+      {
+        note: "Contact me at john@example.com",
+        details: "Call +1 415 555 1212",
+        api: "sk_live_1234567890abcdef",
+        auth: "Bearer example-token-value"
+      },
+      { secret: "review-secret" }
+    );
+
+    expect(result.data.note).toBe("Contact me at john@example.com");
+    expect(result.data.details).toBe("Call +1 415 555 1212");
+    expect(result.data.api).toBe("sk_live_1234567890abcdef");
+    expect(result.data.auth).toBe("Bearer example-token-value");
+
+    const kinds = result.report.reviewItems.map((item) => item.kind);
+    expect(kinds).toContain("embedded-email");
+    expect(kinds).toContain("embedded-phone");
+    expect(kinds).toContain("embedded-credential");
+    expect(result.report.reviewItems.every((item) => !JSON.stringify(item).includes("john@example.com"))).toBe(true);
+  });
+
+  it("does not flag ordinary text as sensitive", () => {
+    const result = sanitize(
+      {
+        message: "Order 12345 shipped on Tuesday",
+        count: 3,
+        title: "Quarterly planning notes"
+      },
+      { secret: "review-secret" }
+    );
+
+    expect(result.report.reviewItems).toEqual([]);
+    expect(result.report.unclassifiedKeys).toEqual([]);
+  });
 });

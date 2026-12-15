@@ -16,7 +16,9 @@ import type {
   SanitizationResult
 } from "../types/sanitization.js";
 import {
+  containsCredential,
   containsEmail,
+  containsPhone,
   inferFieldAction,
   inferHeaderAction,
   inferQueryAction,
@@ -138,7 +140,7 @@ function addReview(
   }
 }
 
-function reviewEmailValue(
+function reviewStringValue(
   value: string,
   path: string,
   ctx: SanitizerContext
@@ -148,7 +150,23 @@ function reviewEmailValue(
       ctx,
       path,
       "unclassified-email",
-      `Value at ${path} looks like it contains an email address but has no rule. Review it manually.`
+      `Value at ${path} contains an email-like value but has no rule. Review it manually.`
+    );
+  }
+  if (containsPhone(value)) {
+    addReview(
+      ctx,
+      path,
+      "embedded-phone",
+      `Value at ${path} contains a phone-like value but has no rule. Review it manually.`
+    );
+  }
+  if (containsCredential(value)) {
+    addReview(
+      ctx,
+      path,
+      "embedded-credential",
+      `Value at ${path} contains a credential/token-like value but has no rule. Review it manually.`
     );
   }
 }
@@ -263,14 +281,42 @@ function walkValue(
     }
 
     if (action === undefined) {
-      if (typeof child === "string" && looksLikeEmail(child)) {
-        addUnclassifiedKey(ctx, key);
-        addReview(
-          ctx,
-          childPath,
-          "unclassified-email",
-          `Value at ${childPath} looks like an email address but has no field rule. Review it manually.`
-        );
+      if (typeof child === "string") {
+        if (looksLikeEmail(child)) {
+          addUnclassifiedKey(ctx, key);
+          addReview(
+            ctx,
+            childPath,
+            "unclassified-email",
+            `Value at ${childPath} looks like an email address but has no field rule. Review it manually.`
+          );
+        } else if (containsEmail(child)) {
+          addUnclassifiedKey(ctx, key);
+          addReview(
+            ctx,
+            childPath,
+            "embedded-email",
+            `Value at ${childPath} contains an email-like value but has no field rule. Review it manually.`
+          );
+        }
+
+        if (containsPhone(child)) {
+          addReview(
+            ctx,
+            childPath,
+            "embedded-phone",
+            `Value at ${childPath} contains a phone-like value but has no field rule. Review it manually.`
+          );
+        }
+
+        if (containsCredential(child)) {
+          addReview(
+            ctx,
+            childPath,
+            "embedded-credential",
+            `Value at ${childPath} contains a credential/token-like value but has no field rule. Review it manually.`
+          );
+        }
       }
       setOwn(output, key, child);
       continue;
@@ -429,7 +475,7 @@ function sanitizeHeaders(
     if (action === undefined) {
       for (const value of values) {
         ctx.report.scannedValues += 1;
-        reviewEmailValue(value, headerPath, ctx);
+        reviewStringValue(value, headerPath, ctx);
       }
       setOwn(output, name, raw);
       continue;
@@ -568,6 +614,22 @@ function sanitizeBody(
           `${path}.text`,
           "unclassified-email",
           `The text body at ${path} contains an email-like value that was not rewritten. Review it manually.`
+        );
+      }
+      if (containsPhone(body.text)) {
+        addReview(
+          ctx,
+          `${path}.text`,
+          "embedded-phone",
+          `The text body at ${path} contains a phone-like value that was not rewritten. Review it manually.`
+        );
+      }
+      if (containsCredential(body.text)) {
+        addReview(
+          ctx,
+          `${path}.text`,
+          "embedded-credential",
+          `The text body at ${path} contains a credential/token-like value that was not rewritten. Review it manually.`
         );
       }
       return body;

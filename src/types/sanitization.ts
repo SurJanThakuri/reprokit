@@ -10,6 +10,9 @@ export type CookieSanitizationAction = "token" | "redact" | "remove";
 export type SanitizationReviewKind =
   | "unclassified-email"
   | "unclassified-phone"
+  | "embedded-email"
+  | "embedded-phone"
+  | "embedded-credential"
   | "sensitive-header"
   | "sensitive-query-parameter"
   | "cookie";
