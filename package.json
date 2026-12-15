@@ -61,7 +61,7 @@
     "prepack": "yarn build"
   },
   "dependencies": {
-    "commander": "^14.0.0",
+    "commander": "^15.1.0",
     "zod": "^4.0.0"
   },
   "devDependencies": {
