@@ -26,7 +26,8 @@ describe("package manifest", () => {
     const manifest = await readManifest();
 
     expect(manifest.name).toBe("reprokit-fixtures");
-    expect(manifest.private).toBe(false);
+    // Yarn 4 normalizes `private: false` away on install; absence means publishable.
+    expect(manifest.private).not.toBe(true);
   });
 
   it("exposes the reprokit command from the built entry point", async () => {
