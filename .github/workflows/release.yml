@@ -1,8 +1,9 @@
 name: Release
 
-# Tag-driven verification. This workflow never publishes to npm: registry
-# credentials are deliberately absent, so a stray tag cannot ship a package.
-# Publishing stays a manual step documented in docs/release.md.
+# Tag-driven release. Verifies the build, publishes to npm via OIDC trusted
+# publishing (no long-lived token), then drafts a GitHub release with the
+# verified tarball. Configure the trusted publisher on npmjs.com for this
+# repo/workflow before expecting publish to succeed.
 
 on:
   push:
@@ -11,6 +12,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   release:
@@ -26,6 +28,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 22.x
+          registry-url: "https://registry.npmjs.org"
 
       - name: Enable Corepack
         run: corepack enable
@@ -60,6 +63,12 @@ jobs:
 
       - name: Verify packed artifact
         run: yarn verify:package "${{ runner.temp }}/reprokit-fixtures.tgz"
+
+      - name: Ensure npm supports OIDC trusted publishing
+        run: npm install -g npm@11.6.2
+
+      - name: Publish to npm
+        run: npm publish --provenance --access public
 
       - name: Create draft release
         env:
