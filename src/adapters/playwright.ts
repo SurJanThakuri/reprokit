@@ -37,7 +37,6 @@ export function generatePlaywrightRoute(exchange: CapturedExchange): string {
   const status = exchange.response.status;
   const headers = headersForPlaywright(exchange.response.headers);
   const body = bodyForExchange(exchange);
-  const contentType = headers["content-type"];
 
   const lines: string[] = [];
   lines.push(`  await page.route(${escapeString(url)}, async (route) => {`);
@@ -50,9 +49,6 @@ export function generatePlaywrightRoute(exchange: CapturedExchange): string {
     lines.push(`      body: ${body},`);
   } else if (exchange.response.body?.kind === "omitted") {
     lines.push(`      // Body was omitted in the fixture (${exchange.response.body.reason}).`);
-  }
-  if (contentType !== undefined && body === undefined && exchange.response.body?.kind === "json") {
-    lines.push(`      contentType: ${escapeString(contentType)},`);
   }
   lines.push(`    });`);
   lines.push(`  });`);
