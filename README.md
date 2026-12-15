@@ -1,6 +1,6 @@
 # ReproKit
 
-> **Status: Milestone 4 (reproduction).** The package is named `reprokit-fixtures` and installs a `reprokit` command, but it is not published yet. It remains `private` until an explicit release; see [docs/release.md](./docs/release.md) for the checklist.
+> **Status: v0.1.0.** The package is `reprokit-fixtures` and installs a `reprokit` command. See [docs/release.md](./docs/release.md) for the release checklist and [CHANGELOG.md](./CHANGELOG.md) for what changed.
 
 **Capture once. Sanitize safely. Reproduce anywhere.**
 
@@ -34,7 +34,15 @@ See [docs/roadmap.md](./docs/roadmap.md) for remaining ideas and [examples/](./e
 
 ## Install
 
-The package is not on npm yet. Build and install the packed tarball:
+```bash
+npm install --save-dev reprokit-fixtures
+# or
+yarn add -D reprokit-fixtures
+```
+
+The package installs a `reprokit` command (`npx reprokit --help`).
+
+To install from a local build instead:
 
 ```bash
 yarn build
@@ -42,9 +50,8 @@ yarn pack -o reprokit-fixtures.tgz
 yarn add -D ./reprokit-fixtures.tgz
 ```
 
-The package installs a `reprokit` command. `yarn verify:package` checks a packed
-tarball the same way a consumer would, and [docs/release.md](./docs/release.md)
-covers publishing.
+`yarn verify:package` checks a packed tarball the same way a consumer would, and
+[docs/release.md](./docs/release.md) covers publishing.
 
 ## Development
 

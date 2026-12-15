@@ -22,11 +22,11 @@ async function readManifest(): Promise<Manifest> {
 }
 
 describe("package manifest", () => {
-  it("stays private until a release is explicitly prepared", async () => {
+  it("identifies the published package", async () => {
     const manifest = await readManifest();
 
     expect(manifest.name).toBe("reprokit-fixtures");
-    expect(manifest.private).toBe(true);
+    expect(manifest.private).toBe(false);
   });
 
   it("exposes the reprokit command from the built entry point", async () => {
