@@ -49,6 +49,15 @@ function wildcardToRegExp(pattern: string): RegExp {
   return new RegExp(`^${parts.join("\\.")}$`);
 }
 
+/**
+ * Header names are usually not valid identifiers, so `joinPath` renders them as
+ * `headers["x-request-id"]`. Flatten those quoted segments back to dotted form
+ * before matching configured header names.
+ */
+function normalizeHeaderPath(path: string): string {
+  return path.replace(/\["([^"\\]+)"\]/g, ".$1");
+}
+
 function isIgnored(path: string, options: Required<Pick<CompareOptions, "ignorePaths" | "ignoreHeaderNames">>): boolean {
   const plain = pathToString(path);
   for (const pattern of options.ignorePaths) {
@@ -60,12 +69,13 @@ function isIgnored(path: string, options: Required<Pick<CompareOptions, "ignoreP
   }
 
   // Ignore configured header names at any headers object.
+  const headerPath = normalizeHeaderPath(plain).toLowerCase();
   for (const name of options.ignoreHeaderNames) {
     const lower = name.toLowerCase();
     if (
-      plain === `request.headers.${lower}` ||
-      plain === `response.headers.${lower}` ||
-      plain.endsWith(`.headers.${lower}`)
+      headerPath === `request.headers.${lower}` ||
+      headerPath === `response.headers.${lower}` ||
+      headerPath.endsWith(`.headers.${lower}`)
     ) {
       return true;
     }
