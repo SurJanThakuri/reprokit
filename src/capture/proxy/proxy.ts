@@ -179,30 +179,6 @@ function contentTypeFromHeaders(headers: ExchangeHeaders): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
-async function readBodyWithLimit(
-  stream: IncomingMessage,
-  maxBytes: number
-): Promise<{ buffer: Buffer; exceeded: boolean }> {
-  const chunks: Buffer[] = [];
-  let total = 0;
-  let exceeded = false;
-
-  for await (const chunk of stream as AsyncIterable<Buffer | string>) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    total += buf.length;
-    if (!exceeded) {
-      if (total > maxBytes) {
-        exceeded = true;
-        // Keep nothing beyond limit; we still drain the stream.
-        chunks.length = 0;
-      } else {
-        chunks.push(buf);
-      }
-    }
-  }
-
-  return { buffer: exceeded ? Buffer.alloc(0) : Buffer.concat(chunks), exceeded };
-}
 
 function createExchangeId(): string {
   return `rk_${randomBytes(12).toString("hex")}`;
@@ -285,7 +261,6 @@ export async function startProxyCapture(
       const upstreamUrl = joinTargetUrl(target, clientReq.url);
       const requestHeadersForCapture = headerRecordFromNode(clientReq.headers, excluded);
       const requestContentType = contentTypeFromHeaders(requestHeadersForCapture);
-      const requestBodyRead = await readBodyWithLimit(clientReq, maxBodyBytes);
 
       const forward = upstreamUrl.protocol === "https:" ? httpsRequest : httpRequest;
       const upstreamReq = forward(upstreamUrl, {
@@ -300,26 +275,40 @@ export async function startProxyCapture(
       // Prevent unhandled rejections if we intentionally abort the upstream request.
       void upstreamPromise.catch(() => undefined);
 
-      if (requestBodyRead.exceeded) {
-        // We drained the full request but did not keep it. Forwarding the original
-        // bytes is not possible after draining; fail clearly rather than sending a truncated body.
-        // Security policy: reject oversized requests rather than forwarding a
-        // truncated/partially-captured body or buffering without a bound.
-        upstreamReq.destroy();
-        clientRes.statusCode = 413;
-        clientRes.setHeader("content-type", "text/plain; charset=utf-8");
-        clientRes.end("Request body exceeded ReproKit capture limit and could not be forwarded safely.");
-        warnings.push({
-          code: "BODY_OMITTED",
-          message: `Proxy request to ${upstreamUrl.toString()} exceeded maxBodyBytes (${maxBodyBytes}) and was rejected to avoid forwarding a truncated body.`
-        });
-        return;
-      }
-
-      if (requestBodyRead.buffer.length > 0) {
-        upstreamReq.write(requestBodyRead.buffer);
+      // Stream request body to upstream while capturing up to limit. If the limit
+      // is exceeded, keep forwarding the full body (never truncated) but omit it
+      // from capture to avoid unbounded buffering.
+      const requestChunks: Buffer[] = [];
+      let requestTotal = 0;
+      let requestExceeded = false;
+      try {
+        for await (const chunk of clientReq as AsyncIterable<Buffer | string>) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          if (!upstreamReq.write(buf)) {
+            await new Promise<void>((resolveDrain) => upstreamReq.once("drain", resolveDrain));
+          }
+          requestTotal += buf.length;
+          if (!requestExceeded) {
+            if (requestTotal > maxBodyBytes) {
+              requestExceeded = true;
+              requestChunks.length = 0;
+            } else {
+              requestChunks.push(buf);
+            }
+          }
+        }
+      } catch (error) {
+        upstreamReq.destroy(error instanceof Error ? error : undefined);
+        throw error;
       }
       upstreamReq.end();
+
+      if (requestExceeded) {
+        warnings.push({
+          code: "BODY_OMITTED",
+          message: `Proxy request body for ${upstreamUrl.toString()} exceeded maxBodyBytes (${maxBodyBytes}) and was omitted from the captured exchange. The full request was still forwarded upstream.`
+        });
+      }
 
       let upstreamRes: IncomingMessage;
       try {
@@ -377,7 +366,11 @@ export async function startProxyCapture(
       const responseBuffer = responseExceeded ? Buffer.alloc(0) : Buffer.concat(responseChunks);
       const responseContentType = contentTypeFromHeaders(responseHeadersForCapture);
 
-      const requestBody = makeBody(requestBodyRead.buffer, requestContentType, false);
+      const requestBody = makeBody(
+        requestExceeded ? Buffer.alloc(0) : Buffer.concat(requestChunks),
+        requestContentType,
+        requestExceeded
+      );
       const responseBody = makeBody(responseBuffer, responseContentType, responseExceeded);
       if (responseExceeded) {
         warnings.push({
@@ -441,6 +434,17 @@ export async function startProxyCapture(
         "connection: close\r\n" +
         "\r\n" +
         "CONNECT tunneling is not supported by ReproKit proxy capture."
+    );
+    socket.destroy();
+  });
+
+  server.on("upgrade", (_req, socket) => {
+    socket.write(
+      "HTTP/1.1 501 Not Implemented\r\n" +
+        "content-type: text/plain; charset=utf-8\r\n" +
+        "connection: close\r\n" +
+        "\r\n" +
+        "WebSocket upgrade is not supported by ReproKit proxy capture."
     );
     socket.destroy();
   });

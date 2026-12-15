@@ -557,18 +557,23 @@ program
 
     const same = results.every((r) => r.same);
     if (options.json) {
-      console.log(JSON.stringify({ same, results }, null, 2));
+      console.log(JSON.stringify({ same, match, results }, null, 2));
     } else {
+      const different = results.filter((r) => !r.same).length;
       if (same) {
-        console.log(`No differences (${results.length} exchange(s) compared).`);
+        console.log(`No differences (${results.length} exchange(s) compared, match=${match}).`);
       } else {
-        console.log(`Differences found (${results.length} exchange(s) compared):`);
+        console.log(`Differences found (${different}/${results.length} exchange(s) differ, match=${match}):`);
         for (const result of results) {
           if (result.same) continue;
-          console.log(`- exchange[${result.index}]`);
+          const label = result.expectedId ?? result.actualId ?? String(result.index);
+          console.log(`- exchange[${result.index}] ${label}`);
           for (const diff of result.differences) {
             console.log(`  ${diff.kind} ${diff.path}`);
           }
+        }
+        if (match === "index") {
+          console.log("Tip: if captures were reordered, try --match id or --match request.");
         }
       }
     }

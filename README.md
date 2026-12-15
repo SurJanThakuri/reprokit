@@ -1,6 +1,6 @@
 # ReproKit
 
-> **Status: v0.1.0.** The package is `reprokit-fixtures` and installs a `reprokit` command. See [docs/release.md](./docs/release.md) for the release checklist and [CHANGELOG.md](./CHANGELOG.md) for what changed.
+> **Status: v0.1.1.** The package is `reprokit-fixtures` and installs a `reprokit` command. See [docs/release.md](./docs/release.md) for the release checklist and [CHANGELOG.md](./CHANGELOG.md) for what changed.
 
 **Capture once. Sanitize safely. Reproduce anywhere.**
 
@@ -102,7 +102,7 @@ const exchanges = proxy.exchanges();
 await proxy.stop();
 ```
 
-The proxy requires an explicit target, binds to loopback by default, excludes sensitive headers from persisted captures, and omits bodies above the configured size limit instead of silently truncating them. Oversized **response** bodies are omitted from capture but still forwarded. Oversized **request** bodies are rejected with `413` (not forwarded) to avoid forwarding a truncated body or buffering without a bound.
+The proxy requires an explicit target, binds to loopback by default, excludes sensitive headers from persisted captures, and omits bodies above the configured size limit instead of silently truncating them. Oversized bodies are omitted from capture (recorded as an omitted/size-limit marker) but the full request/response is still forwarded; ReproKit never forwards a truncated body.
 
 ## Programmatic API
 

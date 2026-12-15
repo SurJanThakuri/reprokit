@@ -121,6 +121,47 @@ describe("proxy capture", () => {
     });
   });
 
+  it("returns 501 for WebSocket upgrade requests", async () => {
+    const upstream = await startUpstream((_req, res) => {
+      res.statusCode = 200;
+      res.end("ok");
+    });
+    cleanups.push(upstream.close);
+
+    const proxy = await startProxyCapture({ target: upstream.url, port: 0 });
+    cleanups.push(proxy.stop);
+
+    const raw = await new Promise<string>((resolve, reject) => {
+      const socket = connect(proxy.port, "127.0.0.1");
+      let data = "";
+      socket.setEncoding("utf8");
+      socket.on("data", (chunk) => {
+        data += chunk;
+        if (data.includes("\r\n\r\n")) {
+          socket.destroy();
+          resolve(data);
+        }
+      });
+      socket.on("end", () => resolve(data));
+      socket.on("close", () => resolve(data));
+      socket.on("error", (error) => {
+        if (data.length > 0) resolve(data);
+        else reject(error);
+      });
+      socket.write(
+        "GET /ws HTTP/1.1\r\n" +
+          "Host: example.test\r\n" +
+          "Upgrade: websocket\r\n" +
+          "Connection: Upgrade\r\n" +
+          "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+          "Sec-WebSocket-Version: 13\r\n\r\n"
+      );
+    });
+
+    expect(raw).toContain("501");
+    expect(raw).toContain("WebSocket upgrade is not supported");
+  });
+
   it("returns 501 for CONNECT requests", async () => {
     const upstream = await startUpstream((_req, res) => {
       res.statusCode = 200;
@@ -205,12 +246,13 @@ describe("proxy capture", () => {
     expect(exchange.response.headers).not.toHaveProperty("x-secret");
   });
 
-  it("rejects oversized request bodies with 413 to avoid truncated forwarding", async () => {
+  it("forwards oversized request bodies but omits them from capture", async () => {
     let received = "";
     const upstream = await startUpstream(async (req, res) => {
       received = await readBody(req);
       res.statusCode = 200;
-      res.end("ok");
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ ok: true }));
     });
     cleanups.push(upstream.close);
 
@@ -223,9 +265,22 @@ describe("proxy capture", () => {
       body: "0123456789"
     });
 
-    expect(response.status).toBe(413);
-    expect(received).toBe(""); // not forwarded
-    expect(proxy.warnings().some((warning) => warning.code === "BODY_OMITTED")).toBe(true);
+    expect(response.status).toBe(200);
+    expect(received).toBe("0123456789"); // forwarded in full
+    const exchange = proxy.exchanges()[0]!;
+    expect(exchange.request.body).toEqual({
+      kind: "omitted",
+      reason: "size-limit",
+      contentType: "text/plain"
+    });
+    expect(proxy.warnings()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "BODY_OMITTED",
+          message: expect.stringContaining("The full request was still forwarded upstream")
+        })
+      ])
+    );
   });
 
   it("captures request bodies at exactly the configured limit", async () => {

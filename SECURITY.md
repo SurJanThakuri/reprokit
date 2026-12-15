@@ -26,6 +26,6 @@ Never submit real personal data, credentials, authorization headers, cookies, or
 - HAR import is offline and validates/normalizes entries, but malformed or sensitive captured content can still be present in source HAR files; review warnings and sanitize before sharing.
 - Proxy capture excludes common sensitive headers from persisted exchanges by default, but it does not prove a capture is safe. Review and sanitize before sharing.
 - Proxy capture is local-loopback by default and requires an explicit target. Do not expose it to untrusted networks.
-- Proxy request bodies larger than `maxBodyBytes` are rejected with `413` and are not forwarded upstream (safety policy to avoid truncated forwarding/unbounded buffering). Oversized response bodies are omitted from capture but still forwarded to the client.
+- Proxy bodies larger than `maxBodyBytes` are omitted from capture (size-limit marker) but are still forwarded in full. ReproKit never forwards a truncated body and does not buffer an oversized body for capture.
 - Pattern detection is conservative and heuristic. Embedded emails/phones/credentials in arbitrary strings may be reported for manual review, but absence of a report is not proof that data is safe.
 - The npm package is `private` and must not be published until the name and release configuration are reviewed.
